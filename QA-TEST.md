@@ -1,0 +1,60 @@
+# QA test plan - ESP Tracker Windows app (run on a real Windows 10/11 PC)
+
+Build under test: artifact `esp-tracker-desktop-windows` from the `desktop-windows` workflow (note the run number and file name in your report).
+Use made-up data only. Use a test user that has Access permission. Record PASS / FAIL / NOT RUN per step, with a screenshot of every FAIL. Never write a PIN, cookie or token in the report.
+
+Priority: run **section 2 first**, and do the **email PIN login first**. Google sign-in is blocked by Google inside embedded webviews (`disallowed_useragent`); that is expected, not a bug. If Access offers Google, only note what you see; do not rely on it.
+
+Priority (cont.): run **section 2 first**. If Access login fails, stop and report; the fallback in `STAFF-GUIDE.md` section 7 then applies.
+
+## 1. Install
+1. Run the `-setup.exe`. Expected: SmartScreen "More info -> Run anyway" (no certificate); no admin prompt.
+2. Expected: installs; Desktop and Start menu shortcut "ESP Tracker" with the ESP logo icon.
+3. Start from the shortcut. Expected: window title "ESP Tracker - Every Spare Parts"; splash with logo and "Connecting securely..." for about 2-3 s; no address bar, no tabs, no URL anywhere.
+4. Start a second copy. Expected: the first window comes to the front; no second window.
+
+## 2. Cloudflare Access login (highest risk)
+1. After splash, the Access email screen appears **inside the app window** (no browser opens). PASS/FAIL.
+2. Enter test email, request the PIN, enter it. Expected: lands on Quotes inside the same window, still no browser window.
+3. Close the app (X). Start again. Expected: goes straight to the app, **no PIN asked** (cookies persisted). Note whether PIN is asked again.
+4. Sign out in the app, or wait until the session expires, then start again. Expected: Access screen again, and login works again.
+5. Wrong PIN once. Expected: Access error stays in-app, retry works.
+6. Note: did any step open Edge/Chrome? Which URL? (write the host only)
+
+## 2b. Security checks 
+1. Press F12 and Ctrl+Shift+I. Expected: no DevTools open.
+2. In the app, click a link to `http://example.com` (if one can be made). Expected: nothing loads in the app; at most the default browser opens `https` links.
+3. Expected: nothing listens on a debugging port (QA lead may run `netstat -ano | findstr 9222`: no result).
+
+## 3. Create a quote (made-up data)
+1. New quote: client "Sample Trading LLC", project code P1, assign to the test user, customer ref "TEST-REF-1".
+2. Expected: quote number is issued, shows in the list, status Draft. Sign-out/in keeps it.
+
+## 4. PDF / print
+1. Open the quote's PDF/print view. Record: **inline** (shows in app), **download** (a file is saved to Downloads), or **nothing happens**.
+2. Press **Ctrl+P**. Expected: Windows/WebView2 print dialog. Choose "Microsoft Print to PDF", save, open the file: it is the quote, not the app menu.
+3. Click the in-app Print button (if present). Same expectation.
+4. If it was a download: expected the PDF opens in the default PDF viewer automatically, and prints from there.
+5. If the PDF opened in the same window, press Alt+Left. Expected: back to the quote.
+
+## 5. Offline / Retry
+1. Close the app. Turn Wi-Fi off (or unplug). Start the app.
+2. Expected after the splash: "Internet connection nahi hai", the line "Connection wapas aate hi app khud reload hoga", and a Retry button. Retry with Wi-Fi still off: stays on this screen.
+3. Turn Wi-Fi on **without** clicking. Expected: reloads into the app within about 10 s on its own (no PIN if the session is still valid).
+4. Logged in, turn Wi-Fi off, click another menu item. Expected: Retry screen **or** an in-page error; note exactly which. Turn Wi-Fi on; expected app recovers (auto, or via Retry).
+
+## 6. External link
+1. Find any link that leaves the site (e.g. an `https://example.com` link in a quote note or client field).
+2. Click it. Expected: opens in the **default browser**; the app window does not change.
+3. Try a link with `target=_blank` to the app's own page. Expected: opens in the same window, Alt+Left goes back.
+
+## 7. Update check
+Needs a signed build (signing key in place) and a published `latest.json` with a **higher** version.
+1. Install build A (e.g. 0.1.0). Publish build B (0.1.1) files and set the endpoint (see README).
+2. Start the app. Expected within about a minute: it updates itself and restarts; Settings -> Apps shows 0.1.1.
+3. With no newer version, or the endpoint unreachable: the app starts normally, nothing visible, no error window.
+4. Tamper test (optional): a `latest.json` with a wrong signature must be rejected (app stays on 0.1.0).
+If the build is an unsigned test build, mark this section NOT RUN.
+
+## 8. Report
+Table of step -> PASS/FAIL/NOT RUN, the build file name, Windows version, and answers to: PIN asked again after restart (2.3)? Quote PDF inline or download (4.1)? What mid-session offline showed (5.4)?

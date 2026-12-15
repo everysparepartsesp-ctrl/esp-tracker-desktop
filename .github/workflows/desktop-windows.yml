@@ -1,0 +1,137 @@
+name: desktop-windows
+
+# Builds the ESP Tracker Windows installer (NSIS) on a GitHub-hosted Windows runner only.
+# Never build on a server or a staff PC. Actions must be switched on by the repo owner.
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "desktop-v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      # Private signing key lives ONLY in repo secrets (the repo owner adds it). Never in git or logs.
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Tags must point at a commit on main
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::Tag is not on main. Refusing to build a release."; exit 1; }
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+
+      - name: Rust toolchain (preinstalled on the runner)
+        run: |
+          rustup update stable
+          rustc --version
+          cargo --version
+
+      - name: Install tauri CLI
+        run: npm install --no-audit --no-fund
+
+      - name: Check signing key and update endpoint
+        id: keycheck
+        run: |
+          $conf = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          $pub = $conf.plugins.updater.pubkey
+          $endpoint = $conf.plugins.updater.endpoints[0]
+          $hasKey = -not [string]::IsNullOrEmpty($env:TAURI_SIGNING_PRIVATE_KEY)
+          $pubOk = $pub -and -not $pub.StartsWith("REPLACE")
+          if ($hasKey -and $pubOk) {
+            "signed=true" >> $env:GITHUB_OUTPUT
+          } else {
+            "signed=false" >> $env:GITHUB_OUTPUT
+            echo "::warning::No signing key or public key yet. Building an UNSIGNED test installer: it will not auto-update."
+          }
+          if ($endpoint -like "*.invalid*") {
+            echo "::warning::Update endpoint in tauri.conf.json is still the placeholder."
+          }
+
+      - name: Build installer (signed, updater artifacts on)
+        if: steps.keycheck.outputs.signed == 'true'
+        run: npx tauri build --bundles nsis
+
+      - name: Build installer (test build, no updater artifacts)
+        if: steps.keycheck.outputs.signed != 'true'
+        run: |
+          '{"bundle":{"createUpdaterArtifacts":false}}' | Set-Content -Path ../test-build.json -Encoding utf8
+          npx tauri build --bundles nsis --config ../test-build.json
+
+      - name: Write latest.json (signed builds only)
+        if: steps.keycheck.outputs.signed == 'true'
+        env:
+          # Assets are served from this repo's own release for the tag being built.
+          RELEASE_BASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ github.ref_name }}
+        run: |
+          $nsis = "src-tauri/target/release/bundle/nsis"
+          $exe = Get-ChildItem $nsis -Filter *-setup.exe | Select-Object -First 1
+          $sig = Get-Content "$($exe.FullName).sig" -Raw
+          $ver = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $base = $env:RELEASE_BASE_URL.TrimEnd('/')
+          $json = [ordered]@{
+            version  = $ver
+            notes    = "ESP Tracker $ver"
+            pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            platforms = [ordered]@{
+              "windows-x86_64" = [ordered]@{
+                signature = $sig.Trim()
+                url       = "$base/$($exe.Name -replace " ", ".")"  # GitHub turns spaces in asset names into dots
+              }
+            }
+          }
+          $json | ConvertTo-Json -Depth 6 | Set-Content -Path "$nsis/latest.json" -Encoding utf8
+
+      - name: Upload installer and update files
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: esp-tracker-desktop-windows
+          path: |
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            src-tauri/target/release/bundle/nsis/*-setup.exe.sig
+            src-tauri/target/release/bundle/nsis/latest.json
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    # Only for tags (which the build job already proved are on main).
+    # Makes a DRAFT release with the three files. The repo owner publishes it by hand
+    # after his own OK. Uses the built-in token only.
+    if: startsWith(github.ref, 'refs/tags/desktop-v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: esp-tracker-desktop-windows
+          path: dist
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --draft --title "ESP Tracker desktop $TAG" --notes "Draft: the repo owner publishes it after QA."

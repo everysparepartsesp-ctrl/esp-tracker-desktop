@@ -1,2 +1,60 @@
-# esp-tracker-desktop
-ESP Tracker desktop app
+# ESP Tracker - Windows desktop app (Tauri v2)
+
+A thin window around `https://ops.everyspareparts.com`. No new features, no data of its own. The site stays behind Cloudflare Access (email PIN). The wrapper adds an own window and icon, a splash, an offline Retry screen, link control and signed auto-update.
+
+> Status: written without a Windows PC or Rust toolchain. **Not compiled or run yet.** The first real check is the first CI build plus `QA-TEST.md` on Windows.
+
+This repo holds wrapper code only: no site code, no client data, no secrets.
+
+## What it does
+
+| Item | Behaviour |
+|---|---|
+| Window | Title "ESP Tracker - Every Spare Parts". No address bar, URL or tabs. One instance (a second launch focuses the first). Devtools off. |
+| Icon | From the official ESP logo (`src-tauri/icons/`). NSIS installer adds Start menu and Desktop shortcuts, installs per user (no admin). |
+| Splash | `ui/index.html`: logo + "Connecting securely..." for 2.5 s, then the site. |
+| Allowed pages | Only `https://ops.everyspareparts.com/*` and the Cloudflare Access login host (constant `ACCESS_HOST` in `src-tauri/src/main.rs`, taken from the site's login redirect), plus the bundled local pages and `blob:` from the site's own origin. `file:`, `data:`, `javascript:` and `http:` are blocked. Every other `https` link, `target=_blank` and `window.open` open in the default browser. |
+| Offline | `ui/offline.html`: "Internet connection nahi hai / Connection wapas aate hi app khud reload hoga" + Retry. Shown at start-up when the site is unreachable and after a page load when it cannot be reached; re-checks every 5 s and on the browser `online` event, then returns to the site. |
+| Print | Ctrl+P and the in-app Print use WebView2's own `window.print()`. A downloaded `.pdf` from the site opens in the default PDF viewer. A `target=_blank` link to the site opens in the same window (Alt+Left goes back). Whether the quote PDF is inline or a download is recorded in QA step 4.1. |
+| Update | Tauri updater, signed, checked once at start-up, passive install, restart. Never installs a downgrade. |
+
+### Cloudflare Access login
+The site answers 302 to the Access login host and sets `CF_AppSession`; after the PIN, Access returns to `ops.everyspareparts.com/cdn-cgi/access/authorized` and sets `CF_Authorization`. Both hosts are allowed, so the flow stays in the app. Cookies live in the WebView2 profile (`%LOCALAPPDATA%\com.everyspareparts.esptracker\EBWebView`); the session length is an Access setting. No service token, no stored credential.
+**Google sign-in is blocked by Google inside embedded webviews (`disallowed_useragent`); the email PIN works.** Not yet verified on a real WebView2: cookie persistence across restarts and the PIN flow (`QA-TEST.md` section 2). Fallback for staff: Edge -> Apps -> Install this site as an app (`STAFF-GUIDE.md`).
+
+## Security rules built in
+1. The remote site gets no IPC: no capability lists any command or plugin, `withGlobalTauri` is false. Updater and opener are used from Rust only.
+2. Navigation allow-list as above (`on_navigation`, `on_new_window`, `on_download`).
+3. Updater: public key in `tauri.conf.json`, one HTTPS `latest.json` endpoint, signed updates only, no downgrade (explicit version comparator). Private key and password only as Actions secrets.
+4. `.devtools(false)`; no remote-debugging argument is set anywhere.
+5. Workflow: actions pinned to commit SHAs, `contents: read` by default, `contents: write` only on the `release` job, no `pull_request_target`, tags must be on `main`, the release is a draft.
+6. Staff guide: sign out on a shared PC.
+
+## Build (GitHub Actions only)
+No build on a server or a PC. In the repo: Actions on, then **Actions -> desktop-windows -> Run workflow**, or push a tag `desktop-vX.Y.Z` (must match `version` in `src-tauri/tauri.conf.json`, `package.json`, `Cargo.toml`, and the tag must be on `main`).
+Artifact `esp-tracker-desktop-windows`: `ESP Tracker_x.y.z_x64-setup.exe`, its `.sig`, `latest.json`. Until the signing key exists the workflow builds an **unsigned test installer without auto-update** and prints a warning. A tag build also creates a **draft release** with the same files.
+
+## Signing key (repo owner, one time)
+The private key must never reach chat, git, logs or this repo. On a PC you trust:
+```
+npx @tauri-apps/cli@2.13.1 signer generate -w "%USERPROFILE%\esp-updater.key"
+```
+Choose a password when asked. This writes `esp-updater.key` (private) and `esp-updater.key.pub` (public).
+1. Give the single line inside the `.pub` file to the developers (it is public); it goes in `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`.
+2. Repo -> Settings -> Secrets and variables -> Actions -> New repository secret:
+   - `TAURI_SIGNING_PRIVATE_KEY` = full content of `esp-updater.key`
+   - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` = the password
+3. Keep `esp-updater.key` and the password offline (password manager). If lost, installed apps can never auto-update again and everyone must reinstall.
+
+## Update endpoint (one config value)
+`src-tauri/tauri.conf.json -> plugins.updater.endpoints[0]` is the single URL of `latest.json`. It must be `https://github.com/<owner>/<this-repo>/releases/latest/download/latest.json` once the repo exists (placeholder `OWNER` until then). The repo is public so the app needs no token. Updates are verified with the public key, so hosting cannot push a fake update.
+
+## Release checklist
+1. Bump version in `tauri.conf.json`, `package.json`, `Cargo.toml`; PR; merge.
+2. Tag `desktop-vX.Y.Z` on `main` -> build -> QA on Windows -> owner publishes the draft release -> staff update at next start.
+
+## Known limits
+- No code-signing certificate: SmartScreen warns on first install (`STAFF-GUIDE.md`). In-app updates do not repeat it.
+- Windows 10/11 x64 with WebView2 (preinstalled on current Windows; the installer fetches it if missing).
+- Losing the connection mid-session keeps the current page (so a half-filled form is not lost); the Retry screen appears at start-up or on a failed page load.
+- Adding another Access host or login provider later needs a change to the allow-list.
