@@ -77,8 +77,8 @@ jobs:
       - name: Build installer (test build, no updater artifacts)
         if: steps.keycheck.outputs.signed != 'true'
         run: |
-          '{"bundle":{"createUpdaterArtifacts":false}}' | Set-Content -Path ../test-build.json -Encoding utf8
-          npx tauri build --bundles nsis --config ../test-build.json
+          '{"bundle":{"createUpdaterArtifacts":false}}' | Set-Content -Path test-build.json -Encoding utf8
+          npx tauri build --bundles nsis --config test-build.json
 
       - name: Write latest.json (signed builds only)
         if: steps.keycheck.outputs.signed == 'true'
@@ -134,4 +134,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --draft --title "ESP Tracker desktop $TAG" --notes "Draft: the repo owner publishes it after QA."
+        run: |
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --draft \
+            --title "ESP Tracker desktop $TAG" --notes "Draft - the repo owner publishes it after QA."
