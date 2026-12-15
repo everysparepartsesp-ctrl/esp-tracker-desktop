@@ -3,6 +3,9 @@ name: desktop-windows
 # Builds the ESP Tracker Windows installer (NSIS) on a GitHub-hosted Windows runner only.
 # Never build on a server or a staff PC. Actions must be switched on by the repo owner.
 on:
+  # Pull requests to main only build an UNSIGNED test installer (no secrets, no release).
+  pull_request:
+    branches: [main]
   workflow_dispatch:
   push:
     tags:
@@ -24,8 +27,9 @@ jobs:
         shell: pwsh
     env:
       # Private signing key lives ONLY in repo secrets (the repo owner adds it). Never in git or logs.
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      # Pull requests get empty values, so they can never sign.
+      TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -119,7 +123,7 @@ jobs:
     # Only for tags (which the build job already proved are on main).
     # Makes a DRAFT release with the three files. The repo owner publishes it by hand
     # after his own OK. Uses the built-in token only.
-    if: startsWith(github.ref, 'refs/tags/desktop-v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
