@@ -10,6 +10,7 @@ This repo holds wrapper code only: no site code, no client data, no secrets.
 
 | Item | Behaviour |
 |---|---|
+| Privacy | Incognito webview: no data left on the PC; sign in at every launch. |
 | Window | Title "ESP Tracker - Every Spare Parts". No address bar, URL or tabs. One instance (a second launch focuses the first). Devtools off. |
 | Icon | From the official ESP logo (`src-tauri/icons/`). NSIS installer adds Start menu and Desktop shortcuts, installs per user (no admin). |
 | Splash | `ui/index.html`: logo + "Connecting securely..." for 2.5 s, then the site. |
@@ -19,19 +20,20 @@ This repo holds wrapper code only: no site code, no client data, no secrets.
 | Update | Tauri updater, signed, checked once at start-up, passive install, restart. Never installs a downgrade. |
 
 ### Cloudflare Access login
-The site answers 302 to the Access login host and sets `CF_AppSession`; after the PIN, Access returns to `ops.everyspareparts.com/cdn-cgi/access/authorized` and sets `CF_Authorization`. Both hosts are allowed, so the flow stays in the app. Cookies live in the WebView2 profile (`%LOCALAPPDATA%\com.everyspareparts.esptracker\EBWebView`); the session length is an Access setting. No service token, no stored credential.
-**Google sign-in is blocked by Google inside embedded webviews (`disallowed_useragent`); the email PIN works.** Not yet verified on a real WebView2: cookie persistence across restarts and the PIN flow (`QA-TEST.md` section 2). Fallback for staff: Edge -> Apps -> Install this site as an app (`STAFF-GUIDE.md`).
+The site answers 302 to the Access login host and sets `CF_AppSession`; after the PIN, Access returns to `ops.everyspareparts.com/cdn-cgi/access/authorized` and sets `CF_Authorization`. Both hosts are allowed, so the flow stays in the app. The window is created with `.incognito(true)`: **nothing is kept on the PC** (no cookies, cache or login). Staff sign in with email PIN at every launch. No service token, no stored credential.
+**Google sign-in is blocked by Google inside embedded webviews (`disallowed_useragent`); the email PIN works.** Not yet verified on a real WebView2: the PIN flow, the login screen at every launch and an empty profile folder (`QA-TEST.md` section 2). Fallback for staff: Edge -> Apps -> Install this site as an app (`STAFF-GUIDE.md`).
 
 ## Security rules built in
 1. The remote site gets no IPC: no capability lists any command or plugin, `withGlobalTauri` is false. Updater and opener are used from Rust only.
 2. Navigation allow-list as above (`on_navigation`, `on_new_window`, `on_download`).
 3. Updater: public key in `tauri.conf.json`, one HTTPS `latest.json` endpoint, signed updates only, no downgrade (explicit version comparator). Private key and password only as Actions secrets.
 4. `.devtools(false)`; no remote-debugging argument is set anywhere.
-5. Workflow: actions pinned to commit SHAs, `contents: read` by default, `contents: write` only on the `release` job, no `pull_request_target`, tags must be on `main`, the release is a draft.
+5. Workflow: actions pinned to commit SHAs, signing secrets only in the single signed-build step and only on `desktop-v*` tags (never job level, manual runs or pull requests), `contents: read` by default, `contents: write` only on the `release` job, no `pull_request_target`, tags must be on `main`, the release is a draft.
 6. Staff guide: sign out on a shared PC.
 
 ## Build (GitHub Actions only)
 No build on a server or a PC. In the repo: Actions on, then **Actions -> desktop-windows -> Run workflow**, or push a tag `desktop-vX.Y.Z` (must match `version` in `src-tauri/tauri.conf.json`, `package.json`, `Cargo.toml`, and the tag must be on `main`).
+Installs use `npm ci` and `cargo ... --locked`, so `package-lock.json` and `src-tauri/Cargo.lock` must be committed. Run **Actions -> desktop-lockfiles** once (no toolchain needed locally), download its artifact, commit the two files, then delete `desktop-lockfiles.yml`.
 Artifact `esp-tracker-desktop-windows`: `ESP Tracker_x.y.z_x64-setup.exe`, its `.sig`, `latest.json`. Until the signing key exists the workflow builds an **unsigned test installer without auto-update** and prints a warning. A tag build also creates a **draft release** with the same files.
 
 ## Signing key (repo owner, one time)

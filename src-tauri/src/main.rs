@@ -121,6 +121,8 @@ fn main() {
                 .center()
                 // Release build: no devtools (and no remote-debugging port is ever set).
                 .devtools(false)
+                // Nothing stays on the PC: no cookies, cache or profile on disk. Staff sign in at every launch.
+                .incognito(true)
                 .on_navigation(move |url| {
                     if is_allowed(url) {
                         true

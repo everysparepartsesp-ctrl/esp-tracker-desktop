@@ -16,7 +16,7 @@ App par abhi company ka code-signing certificate nahi hai, isliye Windows pehli 
 1. **ESP Tracker** icon kholo. Logo ke saath "Connecting securely..." 2-3 second dikhega.
 2. Login screen par apna office email daalo, **Send me a code** dabao.
 3. Email mein 6-digit PIN aayega; PIN yahin daalo. App khul jayegi.
-4. Login kuch din yaad rehta hai. Dobara maange to wahi steps.
+4. **App kholne par har baar sign in karna hai.** Is PC par kuch save nahi hota (login, cookies, cache), isliye har launch par email + PIN dobara daalo.
 Is app mein address bar nahi hai; ye sirf ESP Tracker kholta hai. Koi dusra link click karoge to wo aapke normal browser mein khulega.
 
 **Shared PC par:** kaam khatam hone par app ke andar **Sign out** zaroor karo, taaki agla banda aapke account se na khule. Login sirf **email PIN** se hota hai (Google se sign-in is app mein kaam nahi karta).

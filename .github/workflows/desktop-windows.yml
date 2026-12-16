@@ -4,6 +4,7 @@ name: desktop-windows
 # Never build on a server or a staff PC. Actions must be switched on by the repo owner.
 on:
   # Pull requests to main only build an UNSIGNED test installer (no secrets, no release).
+  # Signing secrets are used only in one step, only on desktop-v* tags.
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -25,11 +26,6 @@ jobs:
     defaults:
       run:
         shell: pwsh
-    env:
-      # Private signing key lives ONLY in repo secrets (the repo owner adds it). Never in git or logs.
-      # Pull requests get empty values, so they can never sign.
-      TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -54,38 +50,40 @@ jobs:
           cargo --version
 
       - name: Install tauri CLI
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
-      - name: Check signing key and update endpoint
-        id: keycheck
+      - name: Check public key and update endpoint (no secrets here)
         run: |
           $conf = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
           $pub = $conf.plugins.updater.pubkey
           $endpoint = $conf.plugins.updater.endpoints[0]
-          $hasKey = -not [string]::IsNullOrEmpty($env:TAURI_SIGNING_PRIVATE_KEY)
-          $pubOk = $pub -and -not $pub.StartsWith("REPLACE")
-          if ($hasKey -and $pubOk) {
-            "signed=true" >> $env:GITHUB_OUTPUT
-          } else {
-            "signed=false" >> $env:GITHUB_OUTPUT
-            echo "::warning::No signing key or public key yet. Building an UNSIGNED test installer: it will not auto-update."
+          $isTag = "${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v') }}" -eq "true"
+          if ((-not $pub) -or $pub.StartsWith("REPLACE")) {
+            if ($isTag) { echo "::error::Public key is still the placeholder. A release must be signed."; exit 1 }
+            echo "::warning::Public key is still the placeholder. Test build only."
           }
-          if ($endpoint -like "*.invalid*") {
-            echo "::warning::Update endpoint in tauri.conf.json is still the placeholder."
-          }
+          if ($endpoint -like "*.invalid*") { echo "::warning::Update endpoint is still the placeholder." }
 
-      - name: Build installer (signed, updater artifacts on)
-        if: steps.keycheck.outputs.signed == 'true'
-        run: npx tauri build --bundles nsis
-
-      - name: Build installer (test build, no updater artifacts)
-        if: steps.keycheck.outputs.signed != 'true'
+      # Test build: pull requests, manual runs and anything that is not a release tag.
+      # No signing secrets exist in this step's environment.
+      - name: Build installer (unsigned test build, no updater artifacts)
+        if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')) }}
         run: |
           '{"bundle":{"createUpdaterArtifacts":false}}' | Set-Content -Path test-build.json -Encoding utf8
-          npx tauri build --bundles nsis --config test-build.json
+          npx tauri build --bundles nsis --config test-build.json -- --locked
 
-      - name: Write latest.json (signed builds only)
-        if: steps.keycheck.outputs.signed == 'true'
+      # Release build: the ONLY step that sees the signing secrets, and only on desktop-v* tags.
+      - name: Build installer (signed, updater artifacts on)
+        if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v') }}
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrEmpty($env:TAURI_SIGNING_PRIVATE_KEY)) { echo "::error::Signing secret is missing."; exit 1 }
+          npx tauri build --bundles nsis -- --locked
+
+      - name: Write latest.json (release tags only)
+        if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v') }}
         env:
           # Assets are served from this repo's own release for the tag being built.
           RELEASE_BASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ github.ref_name }}

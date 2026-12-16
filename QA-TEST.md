@@ -16,8 +16,8 @@ Priority (cont.): run **section 2 first**. If Access login fails, stop and repor
 ## 2. Cloudflare Access login (highest risk)
 1. After splash, the Access email screen appears **inside the app window** (no browser opens). PASS/FAIL.
 2. Enter test email, request the PIN, enter it. Expected: lands on Quotes inside the same window, still no browser window.
-3. Close the app (X). Start again. Expected: goes straight to the app, **no PIN asked** (cookies persisted). Note whether PIN is asked again.
-4. Sign out in the app, or wait until the session expires, then start again. Expected: Access screen again, and login works again.
+3. Close the app (X). Start again. Expected: the **login screen appears again** (the app keeps no login on the PC). If it goes straight into the app, FAIL.
+4. After closing, check the WebView2 profile folder `%LOCALAPPDATA%\com.everyspareparts.esptracker\EBWebView` (if it exists at all): it must hold **no cookies or cache files** (no `Cookies`, `Network`, `Cache` entries from this session). Report what the folder contains.
 5. Wrong PIN once. Expected: Access error stays in-app, retry works.
 6. Note: did any step open Edge/Chrome? Which URL? (write the host only)
 
@@ -57,4 +57,4 @@ Needs a signed build (signing key in place) and a published `latest.json` with a
 If the build is an unsigned test build, mark this section NOT RUN.
 
 ## 8. Report
-Table of step -> PASS/FAIL/NOT RUN, the build file name, Windows version, and answers to: PIN asked again after restart (2.3)? Quote PDF inline or download (4.1)? What mid-session offline showed (5.4)?
+Table of step -> PASS/FAIL/NOT RUN, the build file name, Windows version, and answers to: login screen shown at every launch (2.3) and profile folder empty (2.4)? Quote PDF inline or download (4.1)? What mid-session offline showed (5.4)?
