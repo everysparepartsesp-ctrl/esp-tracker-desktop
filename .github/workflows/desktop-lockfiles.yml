@@ -1,10 +1,12 @@
 name: desktop-lockfiles
 
-# One-off helper: creates Cargo.lock and package-lock.json on a runner and uploads them
+# One-off helper (delete after the lockfiles are committed): creates Cargo.lock and package-lock.json on a runner and uploads them
 # as an artifact. Download, commit both files at the repo root / src-tauri, then delete this file.
 # No secrets, no write access.
 on:
-  workflow_dispatch:
+  # A manual trigger only works once the file is on main, so run it on the PR instead.
+  pull_request:
+    branches: [main]
 
 permissions:
   contents: read
