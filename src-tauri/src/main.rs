@@ -1,0 +1,277 @@
+// ESP Tracker desktop wrapper (Windows). Opens only the ESP Tracker site.
+// No address bar, no tabs. Other links go to the default browser.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::net::{TcpStream, ToSocketAddrs};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent};
+use tauri::{Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_opener::OpenerExt;
+use tauri_plugin_updater::UpdaterExt;
+
+// The ONLY hosts the window may show. Keep this list tight.
+const APP_HOST: &str = "ops.everyspareparts.com";
+// Cloudflare Access team host, taken from the login redirect of the live site.
+const ACCESS_HOST: &str = "little-violet-db8b.cloudflareaccess.com";
+const APP_URL: &str = "https://ops.everyspareparts.com/";
+const TITLE: &str = "ESP Tracker - Every Spare Parts";
+const SPLASH_MS: u64 = 2500;
+
+// Local offline page URL, set once the window exists.
+static OFFLINE_URL: OnceLock<Url> = OnceLock::new();
+// This launch's throwaway WebView2 profile folder (deleted on exit).
+static RUN_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Delete every old `run-*` profile folder and the legacy `EBWebView` folder.
+/// Returns false if anything could not be deleted. Never logs paths.
+fn sweep(root: &Path) -> bool {
+    let mut ok = true;
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for e in entries.flatten() {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            if (name.starts_with("run-") || name == "EBWebView")
+                && std::fs::remove_dir_all(e.path()).is_err()
+            {
+                ok = false;
+            }
+        }
+    }
+    ok
+}
+
+/// Unique folder name per launch (process id + clock; not a secret).
+fn run_folder_name() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("run-{}-{:x}", std::process::id(), nanos)
+}
+
+/// On exit: remove this launch's profile folder. WebView2 may release its lock a moment
+/// late, so retry briefly. The next launch sweeps anything left behind.
+fn cleanup_run_dir() {
+    if let Some(dir) = RUN_DIR.get() {
+        for _ in 0..15 {
+            if !dir.exists() || std::fs::remove_dir_all(dir).is_ok() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        eprintln!("cleanup failed");
+    }
+}
+
+fn is_remote_allowed(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url
+            .host_str()
+            .map(|h| h.eq_ignore_ascii_case(APP_HOST) || h.eq_ignore_ascii_case(ACCESS_HOST))
+            .unwrap_or(false)
+}
+
+fn is_local_page(url: &Url) -> bool {
+    // Bundled splash/offline pages: http(s)://tauri.localhost on Windows, tauri:// elsewhere.
+    (matches!(url.scheme(), "http" | "https") && url.host_str() == Some("tauri.localhost"))
+        || url.scheme() == "tauri"
+}
+
+fn is_allowed(url: &Url) -> bool {
+    if is_remote_allowed(url) || is_local_page(url) {
+        return true;
+    }
+    // about:blank, and blob: URLs created by our own site (e.g. a generated PDF).
+    match url.scheme() {
+        "about" => url.as_str() == "about:blank",
+        "blob" => url.path().starts_with(APP_URL),
+        _ => false,
+    }
+}
+
+/// Send a link to the default browser. https only; file:, data:, javascript:, http: are dropped.
+fn open_external(app: &tauri::AppHandle, url: &Url) {
+    if url.scheme() == "https" {
+        let _ = app.opener().open_url(url.as_str(), None::<&str>);
+    }
+}
+
+/// Quick check that the site host can be reached on port 443.
+fn online() -> bool {
+    let Ok(addrs) = (APP_HOST, 443u16).to_socket_addrs() else {
+        return false;
+    };
+    addrs
+        .into_iter()
+        .any(|a| TcpStream::connect_timeout(&a, Duration::from_secs(3)).is_ok())
+}
+
+fn go_offline(win: &tauri::WebviewWindow) {
+    if let Some(u) = OFFLINE_URL.get() {
+        let _ = win.navigate(u.clone());
+    }
+}
+
+async fn check_update(app: tauri::AppHandle) -> tauri_plugin_updater::Result<()> {
+    if let Some(update) = app.updater()?.check().await? {
+        // Signature is verified against the public key in tauri.conf.json.
+        update.download_and_install(|_, _| {}, || {}).await?;
+        app.restart();
+    }
+    Ok(())
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            // Updater is optional: a bad or missing key/endpoint must never stop the app.
+            if let Err(e) = app
+                .handle()
+                .plugin(
+                    tauri_plugin_updater::Builder::new()
+                        // Never install a downgrade or the same version.
+                        .default_version_comparator(|current, update| update.version > current)
+                        .build(),
+                )
+            {
+                eprintln!("updater disabled: {e}");
+            } else {
+                let h = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = check_update(h).await {
+                        eprintln!("update check failed: {e}");
+                    }
+                });
+            }
+
+            // Crash-safe sweep before the window exists, then a fresh profile for this launch.
+            let data_dir = app
+                .path()
+                .local_data_dir()
+                .ok()
+                .map(|p| p.join(&app.config().identifier));
+            let mut run_dir: Option<PathBuf> = None;
+            if let Some(root) = data_dir {
+                if !sweep(&root) {
+                    eprintln!("cleanup failed");
+                }
+                let d = root.join(run_folder_name());
+                if std::fs::create_dir_all(&d).is_ok() {
+                    let _ = RUN_DIR.set(d.clone());
+                    run_dir = Some(d);
+                }
+            }
+
+            let h_nav = app.handle().clone();
+            let h_new = app.handle().clone();
+            let h_dl = app.handle().clone();
+
+            let mut builder =
+                WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
+            if let Some(d) = run_dir {
+                builder = builder.data_directory(d);
+            }
+            let win = builder
+                .title(TITLE)
+                .inner_size(1360.0, 860.0)
+                .min_inner_size(960.0, 600.0)
+                .center()
+                // Release build: no devtools (and no remote-debugging port is ever set).
+                .devtools(false)
+                // Nothing stays on the PC: no cookies, cache or profile on disk. Staff sign in at every launch.
+                .incognito(true)
+                .on_navigation(move |url| {
+                    if is_allowed(url) {
+                        true
+                    } else {
+                        open_external(&h_nav, url);
+                        false
+                    }
+                })
+                // window.open / target=_blank
+                .on_new_window(move |url, _features| {
+                    if is_remote_allowed(&url) {
+                        // Our own pages (for example a quote PDF): show in this window.
+                        if let Some(w) = h_new.get_webview_window("main") {
+                            let _ = w.navigate(url);
+                        }
+                    } else {
+                        open_external(&h_new, &url);
+                    }
+                    NewWindowResponse::Deny
+                })
+                // Downloads from our own site only; PDFs open in the default PDF viewer
+                // so the staff member can print them. Nothing else is auto-opened.
+                .on_download(move |_wv, event| match event {
+                    DownloadEvent::Requested { url, .. } => is_remote_allowed(&url),
+                    DownloadEvent::Finished { path, success, .. } => {
+                        if success {
+                            if let Some(p) = path {
+                                let is_pdf = p
+                                    .extension()
+                                    .and_then(|e| e.to_str())
+                                    .map(|e| e.eq_ignore_ascii_case("pdf"))
+                                    .unwrap_or(false);
+                                if is_pdf {
+                                    let _ = h_dl.opener().open_path(p.to_string_lossy(), None::<&str>);
+                                }
+                            }
+                        }
+                        true
+                    }
+                    _ => true,
+                })
+                // After a remote page finishes (or fails) loading, show the Retry screen
+                // if the site cannot be reached.
+                .on_page_load(|win, payload| {
+                    if matches!(payload.event(), PageLoadEvent::Finished)
+                        && is_remote_allowed(payload.url())
+                    {
+                        let w = win.clone();
+                        std::thread::spawn(move || {
+                            if !online() {
+                                go_offline(&w);
+                            }
+                        });
+                    }
+                })
+                .build()?;
+
+            if let Ok(local) = win.url() {
+                if let Ok(off) = local.join("offline.html") {
+                    let _ = OFFLINE_URL.set(off);
+                }
+            }
+
+            // Splash for a short time, then open the site (or the Retry screen).
+            let w = win.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(SPLASH_MS));
+                if online() {
+                    if let Ok(u) = Url::parse(APP_URL) {
+                        let _ = w.navigate(u);
+                    }
+                } else {
+                    go_offline(&w);
+                }
+            });
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building ESP Tracker")
+        .run(|_app, event| {
+            if let RunEvent::Exit = event {
+                cleanup_run_dir();
+            }
+        });
+}

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Least privilege: the local splash/offline pages and the remote app get no IPC commands. Updater and opener are driven from Rust only.",
+  "windows": ["main"],
+  "permissions": []
+}

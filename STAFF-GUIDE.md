@@ -1,0 +1,40 @@
+# ESP Tracker desktop app - Staff guide (Windows)
+
+## 1. Install
+1. Office team se `ESP Tracker ..._x64-setup.exe` file lo (WhatsApp ya pen drive se; sirf unse jo company ne di ho).
+2. File par double-click karo.
+3. SmartScreen aaye to neeche step 2 dekho.
+   **File check:** office team file ke saath ek SHA-256 (lamba code) bhejegi. PowerShell mein ye chalao aur code se milao: `Get-FileHash "C:\path\ESP Tracker_x.y.z_x64-setup.exe" -Algorithm SHA256`. Code na mile to file run mat karo, office team ko batao.
+4. Install apne aap ho jata hai (admin password nahi chahiye). Desktop aur Start menu mein **ESP Tracker** icon aa jata hai.
+
+## 2. SmartScreen: "Windows protected your PC"
+App par abhi company ka code-signing certificate nahi hai, isliye Windows pehli baar warning dikhata hai. Ye normal hai agar file humne di hai.
+1. Blue screen par **More info** click karo.
+2. Neeche **Run anyway** button aayega, use click karo.
+3. Agar file kisi aur jagah se mili hai, to Run mat karo; pehle office team ko batao.
+
+## 3. Login
+1. **ESP Tracker** icon kholo. Logo ke saath "Connecting securely..." 2-3 second dikhega.
+2. Login screen par apna office email daalo, **Send me a code** dabao.
+3. Email mein 6-digit PIN aayega; PIN yahin daalo. App khul jayegi.
+4. **App kholne par har baar sign in karna hai.** Is PC par login, cookies ya cache nahi rehta, isliye har launch par email + PIN dobara daalo.
+Is app mein address bar nahi hai; ye sirf ESP Tracker kholta hai. Koi dusra link click karoge to wo aapke normal browser mein khulega.
+
+**Shared PC par:** kaam khatam hone par app ke andar **Sign out** zaroor karo, taaki agla banda aapke account se na khule. Login sirf **email PIN** se hota hai (Google se sign-in is app mein kaam nahi karta).
+
+## 4. Print (quote PDF)
+- Quote kholo aur **Ctrl+P** dabao, ya app ka Print button use karo.
+- Print window aayegi: printer chuno, **Print**.
+- Agar PDF download hoti hai, wo apne aap PDF viewer mein khul jayegi; wahan se Print karo.
+
+## 5. Internet nahi ho to
+"Internet connection nahi hai" screen aayegi. Connection wapas aate hi app khud reload hogi, ya **Retry** dabao.
+
+## 6. Update
+Naya version aane par app start hote hi khud update ho kar dobara khul jati hai. Kuch karna nahi hai.
+
+## 7. Agar app mein login nahi chal raha
+Office team ko batao aur fix aane tak wait karo.
+
+## Help
+Problem ho to screen ka photo le kar office team ko bhejo. Apna PIN kisi ko mat batao.
