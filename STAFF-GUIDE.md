@@ -4,6 +4,7 @@
 1. Office team se `ESP Tracker ..._x64-setup.exe` file lo (WhatsApp ya pen drive se; sirf unse jo company ne di ho).
 2. File par double-click karo.
 3. SmartScreen aaye to neeche step 2 dekho.
+   **File check:** office team file ke saath ek SHA-256 (lamba code) bhejegi. PowerShell mein ye chalao aur code se milao: `Get-FileHash "C:\path\ESP Tracker_x.y.z_x64-setup.exe" -Algorithm SHA256`. Code na mile to file run mat karo, office team ko batao.
 4. Install apne aap ho jata hai (admin password nahi chahiye). Desktop aur Start menu mein **ESP Tracker** icon aa jata hai.
 
 ## 2. SmartScreen: "Windows protected your PC"
@@ -16,7 +17,7 @@ App par abhi company ka code-signing certificate nahi hai, isliye Windows pehli 
 1. **ESP Tracker** icon kholo. Logo ke saath "Connecting securely..." 2-3 second dikhega.
 2. Login screen par apna office email daalo, **Send me a code** dabao.
 3. Email mein 6-digit PIN aayega; PIN yahin daalo. App khul jayegi.
-4. **App kholne par har baar sign in karna hai.** Is PC par kuch save nahi hota (login, cookies, cache), isliye har launch par email + PIN dobara daalo.
+4. **App kholne par har baar sign in karna hai.** Is PC par login, cookies ya cache nahi rehta, isliye har launch par email + PIN dobara daalo.
 Is app mein address bar nahi hai; ye sirf ESP Tracker kholta hai. Koi dusra link click karoge to wo aapke normal browser mein khulega.
 
 **Shared PC par:** kaam khatam hone par app ke andar **Sign out** zaroor karo, taaki agla banda aapke account se na khule. Login sirf **email PIN** se hota hai (Google se sign-in is app mein kaam nahi karta).
@@ -32,11 +33,8 @@ Is app mein address bar nahi hai; ye sirf ESP Tracker kholta hai. Koi dusra link
 ## 6. Update
 Naya version aane par app start hote hi khud update ho kar dobara khul jati hai. Kuch karna nahi hai.
 
-## 7. Agar app mein login nahi chal raha (fallback: Edge se app banao)
-1. Microsoft **Edge** kholo, `https://ops.everyspareparts.com` par jao, login karo.
-2. Upar right **...** (Settings and more) -> **Apps** -> **Install this site as an app**.
-3. **Install** dabao. Desktop / Start menu mein icon aa jayega, aur ye bhi alag window mein khulta hai.
-4. Office team ko batao ki desktop app mein problem thi, taaki hum theek kar sakein.
+## 7. Agar app mein login nahi chal raha
+Office team ko batao aur fix aane tak wait karo.
 
 ## Help
 Problem ho to screen ka photo le kar office team ko bhejo. Apna PIN kisi ko mat batao.

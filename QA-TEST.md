@@ -3,9 +3,7 @@
 Build under test: artifact `esp-tracker-desktop-windows` from the `desktop-windows` workflow (note the run number and file name in your report).
 Use made-up data only. Use a test user that has Access permission. Record PASS / FAIL / NOT RUN per step, with a screenshot of every FAIL. Never write a PIN, cookie or token in the report.
 
-Priority: run **section 2 first**, and do the **email PIN login first**. Google sign-in is blocked by Google inside embedded webviews (`disallowed_useragent`); that is expected, not a bug. If Access offers Google, only note what you see; do not rely on it.
-
-Priority (cont.): run **section 2 first**. If Access login fails, stop and report; the fallback in `STAFF-GUIDE.md` section 7 then applies.
+Run **section 2 first**, and do the **email PIN login first**. Google sign-in is blocked by Google inside embedded webviews (`disallowed_useragent`); that is expected, not a bug. If Access offers Google, only note what you see; do not rely on it. If the Access login fails, stop and report.
 
 ## 1. Install
 1. Run the `-setup.exe`. Expected: SmartScreen "More info -> Run anyway" (no certificate); no admin prompt.
@@ -17,7 +15,7 @@ Priority (cont.): run **section 2 first**. If Access login fails, stop and repor
 1. After splash, the Access email screen appears **inside the app window** (no browser opens). PASS/FAIL.
 2. Enter test email, request the PIN, enter it. Expected: lands on Quotes inside the same window, still no browser window.
 3. Close the app (X). Start again. Expected: the **login screen appears again** (the app keeps no login on the PC). If it goes straight into the app, FAIL.
-4. After closing, check the WebView2 profile folder `%LOCALAPPDATA%\com.everyspareparts.esptracker\EBWebView` (if it exists at all): it must hold **no cookies or cache files** (no `Cookies`, `Network`, `Cache` entries from this session). Report what the folder contains.
+4. With the app **closed**, list the file and folder names inside `%LOCALAPPDATA%\com.everyspareparts.esptracker\EBWebView` (for example `dir /s /b`), **without opening any file**. Report the names. Write "no cookies or cache" only if `Cookies`, `Network` and `Cache` are all absent. (The folder itself may not exist; say so.)
 5. Wrong PIN once. Expected: Access error stays in-app, retry works.
 6. Note: did any step open Edge/Chrome? Which URL? (write the host only)
 
@@ -36,6 +34,7 @@ Priority (cont.): run **section 2 first**. If Access login fails, stop and repor
 3. Click the in-app Print button (if present). Same expectation.
 4. If it was a download: expected the PDF opens in the default PDF viewer automatically, and prints from there.
 5. If the PDF opened in the same window, press Alt+Left. Expected: back to the quote.
+6. If a PDF or export is built in the page as a `blob:` link and the viewer shows a Save button: click it and record whether anything is saved. Known risk: it may do nothing. Report only; no code change for this now.
 
 ## 5. Offline / Retry
 1. Close the app. Turn Wi-Fi off (or unplug). Start the app.

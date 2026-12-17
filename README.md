@@ -2,7 +2,7 @@
 
 A thin window around `https://ops.everyspareparts.com`. No new features, no data of its own. The site stays behind Cloudflare Access (email PIN). The wrapper adds an own window and icon, a splash, an offline Retry screen, link control and signed auto-update.
 
-> Status: written without a Windows PC or Rust toolchain. **Not compiled or run yet.** The first real check is the first CI build plus `QA-TEST.md` on Windows.
+> Status: the code compiles and the CI build makes an unsigned installer (first build after the lockfiles passed). It has **not yet been run on a Windows PC**: login, offline screen, printing and the updater are untested until `QA-TEST.md` is done.
 
 This repo holds wrapper code only: no site code, no client data, no secrets.
 
@@ -21,7 +21,7 @@ This repo holds wrapper code only: no site code, no client data, no secrets.
 
 ### Cloudflare Access login
 The site answers 302 to the Access login host and sets `CF_AppSession`; after the PIN, Access returns to `ops.everyspareparts.com/cdn-cgi/access/authorized` and sets `CF_Authorization`. Both hosts are allowed, so the flow stays in the app. The window is created with `.incognito(true)`: **nothing is kept on the PC** (no cookies, cache or login). Staff sign in with email PIN at every launch. No service token, no stored credential.
-**Google sign-in is blocked by Google inside embedded webviews (`disallowed_useragent`); the email PIN works.** Not yet verified on a real WebView2: the PIN flow, the login screen at every launch and an empty profile folder (`QA-TEST.md` section 2). Fallback for staff: Edge -> Apps -> Install this site as an app (`STAFF-GUIDE.md`).
+**Google sign-in is blocked by Google inside embedded webviews (`disallowed_useragent`); the email PIN works.** Not yet verified on a real WebView2: the PIN flow, the login screen at every launch and an empty profile folder (`QA-TEST.md` section 2).
 
 ## Security rules built in
 1. The remote site gets no IPC: no capability lists any command or plugin, `withGlobalTauri` is false. Updater and opener are used from Rust only.
@@ -33,7 +33,7 @@ The site answers 302 to the Access login host and sets `CF_AppSession`; after th
 
 ## Build (GitHub Actions only)
 No build on a server or a PC. In the repo: Actions on, then **Actions -> desktop-windows -> Run workflow**, or push a tag `desktop-vX.Y.Z` (must match `version` in `src-tauri/tauri.conf.json`, `package.json`, `Cargo.toml`, and the tag must be on `main`).
-Installs use `npm ci` and `cargo ... --locked`, so `package-lock.json` and `src-tauri/Cargo.lock` must be committed. Run **Actions -> desktop-lockfiles** once (no toolchain needed locally), download its artifact, commit the two files, then delete `desktop-lockfiles.yml`.
+Installs use `npm ci` and `cargo ... --locked`, so `package-lock.json` and `src-tauri/Cargo.lock` must be committed.
 Artifact `esp-tracker-desktop-windows`: `ESP Tracker_x.y.z_x64-setup.exe`, its `.sig`, `latest.json`. Until the signing key exists the workflow builds an **unsigned test installer without auto-update** and prints a warning. A tag build also creates a **draft release** with the same files.
 
 ## Signing key (repo owner, one time)
@@ -52,8 +52,9 @@ Choose a password when asked. This writes `esp-updater.key` (private) and `esp-u
 `src-tauri/tauri.conf.json -> plugins.updater.endpoints[0]` is the single URL of `latest.json`. It must be `https://github.com/<owner>/<this-repo>/releases/latest/download/latest.json` once the repo exists (placeholder `OWNER` until then). The repo is public so the app needs no token. Updates are verified with the public key, so hosting cannot push a fake update.
 
 ## Release checklist
-1. Bump version in `tauri.conf.json`, `package.json`, `Cargo.toml`; PR; merge.
+1. Bump version in `tauri.conf.json`, `package.json`, `Cargo.toml`; PR; merge. (The tag build fails if the tag does not match all three.)
 2. Tag `desktop-vX.Y.Z` on `main` -> build -> QA on Windows -> owner publishes the draft release -> staff update at next start.
+3. Every installer is shared together with its SHA-256 (the `.sha256` file next to it in the artifact/release). Staff check it as described in `STAFF-GUIDE.md` section 1.
 
 ## Known limits
 - No code-signing certificate: SmartScreen warns on first install (`STAFF-GUIDE.md`). In-app updates do not repeat it.
