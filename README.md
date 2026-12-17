@@ -10,7 +10,7 @@ This repo holds wrapper code only: no site code, no client data, no secrets.
 
 | Item | Behaviour |
 |---|---|
-| Privacy | Incognito webview: no data left on the PC; sign in at every launch. |
+| Privacy | Incognito webview with a throwaway profile folder per launch (`%LOCALAPPDATA%\com.everyspareparts.esptracker\run-*`), deleted on exit; at start every old `run-*` folder and the legacy `EBWebView` folder are swept (crash-safe). Sign in at every launch. |
 | Window | Title "ESP Tracker - Every Spare Parts". No address bar, URL or tabs. One instance (a second launch focuses the first). Devtools off. |
 | Icon | From the official ESP logo (`src-tauri/icons/`). NSIS installer adds Start menu and Desktop shortcuts, installs per user (no admin). |
 | Splash | `ui/index.html`: logo + "Connecting securely..." for 2.5 s, then the site. |

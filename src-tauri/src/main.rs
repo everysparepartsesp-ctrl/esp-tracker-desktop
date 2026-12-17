@@ -3,11 +3,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::net::{TcpStream, ToSocketAddrs};
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent};
-use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::UpdaterExt;
 
@@ -21,6 +22,49 @@ const SPLASH_MS: u64 = 2500;
 
 // Local offline page URL, set once the window exists.
 static OFFLINE_URL: OnceLock<Url> = OnceLock::new();
+// This launch's throwaway WebView2 profile folder (deleted on exit).
+static RUN_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Delete every old `run-*` profile folder and the legacy `EBWebView` folder.
+/// Returns false if anything could not be deleted. Never logs paths.
+fn sweep(root: &Path) -> bool {
+    let mut ok = true;
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for e in entries.flatten() {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            if (name.starts_with("run-") || name == "EBWebView")
+                && std::fs::remove_dir_all(e.path()).is_err()
+            {
+                ok = false;
+            }
+        }
+    }
+    ok
+}
+
+/// Unique folder name per launch (process id + clock; not a secret).
+fn run_folder_name() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!("run-{}-{:x}", std::process::id(), nanos)
+}
+
+/// On exit: remove this launch's profile folder. WebView2 may release its lock a moment
+/// late, so retry briefly. The next launch sweeps anything left behind.
+fn cleanup_run_dir() {
+    if let Some(dir) = RUN_DIR.get() {
+        for _ in 0..15 {
+            if !dir.exists() || std::fs::remove_dir_all(dir).is_ok() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        eprintln!("cleanup failed");
+    }
+}
 
 fn is_remote_allowed(url: &Url) -> bool {
     url.scheme() == "https"
@@ -110,11 +154,34 @@ fn main() {
                 });
             }
 
+            // Crash-safe sweep before the window exists, then a fresh profile for this launch.
+            let data_dir = app
+                .path()
+                .local_data_dir()
+                .ok()
+                .map(|p| p.join(&app.config().identifier));
+            let mut run_dir: Option<PathBuf> = None;
+            if let Some(root) = data_dir {
+                if !sweep(&root) {
+                    eprintln!("cleanup failed");
+                }
+                let d = root.join(run_folder_name());
+                if std::fs::create_dir_all(&d).is_ok() {
+                    let _ = RUN_DIR.set(d.clone());
+                    run_dir = Some(d);
+                }
+            }
+
             let h_nav = app.handle().clone();
             let h_new = app.handle().clone();
             let h_dl = app.handle().clone();
 
-            let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            let mut builder =
+                WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
+            if let Some(d) = run_dir {
+                builder = builder.data_directory(d);
+            }
+            let win = builder
                 .title(TITLE)
                 .inner_size(1360.0, 860.0)
                 .min_inner_size(960.0, 600.0)
@@ -200,6 +267,11 @@ fn main() {
             });
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running ESP Tracker");
+        .build(tauri::generate_context!())
+        .expect("error while building ESP Tracker")
+        .run(|_app, event| {
+            if let RunEvent::Exit = event {
+                cleanup_run_dir();
+            }
+        });
 }

@@ -15,7 +15,14 @@ Run **section 2 first**, and do the **email PIN login first**. Google sign-in is
 1. After splash, the Access email screen appears **inside the app window** (no browser opens). PASS/FAIL.
 2. Enter test email, request the PIN, enter it. Expected: lands on Quotes inside the same window, still no browser window.
 3. Close the app (X). Start again. Expected: the **login screen appears again** (the app keeps no login on the PC). If it goes straight into the app, FAIL.
-4. With the app **closed**, list the file and folder names inside `%LOCALAPPDATA%\com.everyspareparts.esptracker\EBWebView` (for example `dir /s /b`), **without opening any file**. Report the names. Write "no cookies or cache" only if `Cookies`, `Network` and `Cache` are all absent. (The folder itself may not exist; say so.)
+4. **Nothing stays on the PC.** Look at file names, sizes and times only; never open a file. `<app id>` = `com.everyspareparts.esptracker`.
+   1. Close the app. Delete `%LOCALAPPDATA%\<app id>\` completely, or check that it is absent.
+   2. Launch, log in fully (Access PIN, then the app's own sign-in if shown), open 3 screens, then close the app with X.
+   3. Wait 10 s, then run `Get-ChildItem -Recurse -Force "$env:LOCALAPPDATA\<app id>" | Select FullName,Length,LastWriteTime`.
+   4. **PASS:** no `run-*` folder and no `EBWebView` folder remain. In particular there is no `Cookies`, `Cache`, `Code Cache`, `Local Storage`, `History`, `Login Data` or `blob_storage` anywhere. If the folder is absent, say so.
+   5. Crash case: kill `ESP Tracker.exe` in Task Manager mid-session, then relaunch and close. After that, step 4 must PASS again.
+   6. Run steps 2-4 twice. Each must PASS.
+   Report the step 3 output (names, sizes, times), and the `LastWriteTime` of any leftovers.
 5. Wrong PIN once. Expected: Access error stays in-app, retry works.
 6. Note: did any step open Edge/Chrome? Which URL? (write the host only)
 
