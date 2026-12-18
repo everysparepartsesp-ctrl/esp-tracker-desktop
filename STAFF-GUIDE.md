@@ -4,7 +4,7 @@
 1. Office team se `ESP Tracker ..._x64-setup.exe` file lo (WhatsApp ya pen drive se; sirf unse jo company ne di ho).
 2. File par double-click karo.
 3. SmartScreen aaye to neeche step 2 dekho.
-   **File check:** office team file ke saath ek SHA-256 (lamba code) bhejegi. PowerShell mein ye chalao aur code se milao: `Get-FileHash "C:\path\ESP Tracker_x.y.z_x64-setup.exe" -Algorithm SHA256`. Code na mile to file run mat karo, office team ko batao.
+   **File check:** office team ek SHA-256 (lamba code) file se alag raaste se bhejegi (call, office chat ya zubaani; installer wale folder ya email mein nahi). PowerShell mein ye chalao aur code se milao: `Get-FileHash "C:\path\ESP Tracker_x.y.z_x64-setup.exe" -Algorithm SHA256`. Code na mile to file run mat karo, office team ko batao.
 4. Install apne aap ho jata hai (admin password nahi chahiye). Desktop aur Start menu mein **ESP Tracker** icon aa jata hai.
 
 ## 2. SmartScreen: "Windows protected your PC"

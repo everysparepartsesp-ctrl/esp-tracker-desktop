@@ -45,22 +45,23 @@ Run **section 2 first**, and do the **email PIN login first**. Google sign-in is
 
 ## 5. Offline / Retry
 1. Close the app. Turn Wi-Fi off (or unplug). Start the app.
-2. Expected after the splash: "Internet connection nahi hai", the line "Connection wapas aate hi app khud reload hoga", and a Retry button. Retry with Wi-Fi still off: stays on this screen.
+2. Expected after the splash: our own screen (never the browser's `ERR_NAME_NOT_RESOLVED` page): "Internet connection nahi hai", the line "Connection wapas aate hi app khud reload hoga", and a Retry button. Retry with Wi-Fi still off: stays on this screen.
 3. Turn Wi-Fi on **without** clicking. Expected: reloads into the app within about 10 s on its own (no PIN if the session is still valid).
-4. Logged in, turn Wi-Fi off, click another menu item. Expected: Retry screen **or** an in-page error; note exactly which. Turn Wi-Fi on; expected app recovers (auto, or via Retry).
+4. Start the app online, sign in, then turn Wi-Fi off and click another menu item. Expected: our Retry screen, not the browser error page.
+5. (Older note) Logged in, turn Wi-Fi off, click another menu item. Expected: Retry screen **or** an in-page error; note exactly which. Turn Wi-Fi on; expected app recovers (auto, or via Retry).
 
 ## 6. External link
 1. Find any link that leaves the site (e.g. an `https://example.com` link in a quote note or client field).
 2. Click it. Expected: opens in the **default browser**; the app window does not change.
 3. Try a link with `target=_blank` to the app's own page. Expected: opens in the same window, Alt+Left goes back.
 
-## 7. Update check
-Needs a signed build (signing key in place) and a published `latest.json` with a **higher** version.
-1. Install build A (e.g. 0.1.0). Publish build B (0.1.1) files and set the endpoint (see README).
-2. Start the app. Expected within about a minute: it updates itself and restarts; Settings -> Apps shows 0.1.1.
-3. With no newer version, or the endpoint unreachable: the app starts normally, nothing visible, no error window.
-4. Tamper test (optional): a `latest.json` with a wrong signature must be rejected (app stays on 0.1.0).
-If the build is an unsigned test build, mark this section NOT RUN.
+## 7. Update check (needs a Windows PC and the signed 0.1.0 installer)
+Release gate: **0.1.1 is not published until steps 1, 2 and 4 PASS.** Step 3 is a quick extra. Use a throw-away GitHub release (or a draft) to hold the test files; never touch the real `latest.json` for this.
+1. **Update works.** Install the signed 0.1.0 on a clean PC (Settings -> Apps shows 0.1.0). Take the signed 0.1.1 build from the tag run. Put its `.exe`, `.sig` and `latest.json` (version `0.1.1`) where the endpoint in `tauri.conf.json` points. Start the app. Expected within about a minute: it downloads, installs and restarts; Settings -> Apps shows 0.1.1; the sign-in screen appears (nothing is kept between launches).
+2. **No downgrade or same version.** With 0.1.1 installed, point `latest.json` at 0.1.0, then at 0.1.1 again. Start the app each time. Expected: no update, no error window, version stays 0.1.1.
+3. (Quick extra) Endpoint unreachable or no newer version: the app starts normally, nothing visible.
+4. **Tamper test (required).** Copy the real `latest.json` and change **only** the `signature` value (for example swap a few characters). Serve that copy as the endpoint. Start the app on 0.1.0 or 0.1.1. Expected: the update is rejected, the installed version does not change, no error window. Then restore the real `latest.json` and repeat step 1 to show the good file still works. Also try a real `.exe` whose `.sig` belongs to a different build: must be rejected.
+If the build is an unsigned test build, mark this section NOT RUN (and 0.1.1 stays unpublished).
 
 ## 8. Report
 Table of step -> PASS/FAIL/NOT RUN, the build file name, Windows version, and answers to: login screen shown at every launch (2.3) and profile folder empty (2.4)? Quote PDF inline or download (4.1)? What mid-session offline showed (5.4)?
