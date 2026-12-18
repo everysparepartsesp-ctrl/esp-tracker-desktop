@@ -80,6 +80,12 @@ fn is_local_page(url: &Url) -> bool {
         || url.scheme() == "tauri"
 }
 
+/// Pages worth a connectivity check after loading: everything except our own local pages
+/// and the about:/blob: pages a quote PDF may use (those must not be replaced when offline).
+fn needs_offline_check(url: &Url) -> bool {
+    !is_local_page(url) && !matches!(url.scheme(), "about" | "blob")
+}
+
 fn is_allowed(url: &Url) -> bool {
     if is_remote_allowed(url) || is_local_page(url) {
         return true;
@@ -160,28 +166,28 @@ fn main() {
                 .local_data_dir()
                 .ok()
                 .map(|p| p.join(&app.config().identifier));
-            let mut run_dir: Option<PathBuf> = None;
-            if let Some(root) = data_dir {
-                if !sweep(&root) {
-                    eprintln!("cleanup failed");
-                }
-                let d = root.join(run_folder_name());
-                if std::fs::create_dir_all(&d).is_ok() {
-                    let _ = RUN_DIR.set(d.clone());
-                    run_dir = Some(d);
-                }
+            // Fail closed: without a private per-launch profile folder the window is never built,
+            // so nothing can be written to a shared or default WebView2 profile.
+            let Some(root) = data_dir else {
+                eprintln!("profile folder unavailable");
+                return Err("profile folder unavailable".into());
+            };
+            if !sweep(&root) {
+                eprintln!("cleanup failed");
             }
+            let run_dir = root.join(run_folder_name());
+            if std::fs::create_dir_all(&run_dir).is_err() {
+                eprintln!("profile folder unavailable");
+                return Err("profile folder unavailable".into());
+            }
+            let _ = RUN_DIR.set(run_dir.clone());
 
             let h_nav = app.handle().clone();
             let h_new = app.handle().clone();
             let h_dl = app.handle().clone();
 
-            let mut builder =
-                WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
-            if let Some(d) = run_dir {
-                builder = builder.data_directory(d);
-            }
-            let win = builder
+            let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                .data_directory(run_dir)
                 .title(TITLE)
                 .inner_size(1360.0, 860.0)
                 .min_inner_size(960.0, 600.0)
@@ -231,12 +237,17 @@ fn main() {
                     }
                     _ => true,
                 })
-                // After a remote page finishes (or fails) loading, show the Retry screen
-                // if the site cannot be reached.
+                // Show our own Retry screen instead of the WebView2 error page.
+                // A failed load may report either the site URL or the browser's error-page URL,
+                // and on some failures no "Finished" event at all, so check at both Started and
+                // Finished for any page that is not one of our own local pages.
                 .on_page_load(|win, payload| {
-                    if matches!(payload.event(), PageLoadEvent::Finished)
-                        && is_remote_allowed(payload.url())
-                    {
+                    let url = payload.url();
+                    let check = match payload.event() {
+                        PageLoadEvent::Started => is_remote_allowed(url),
+                        PageLoadEvent::Finished => needs_offline_check(url),
+                    };
+                    if check {
                         let w = win.clone();
                         std::thread::spawn(move || {
                             if !online() {

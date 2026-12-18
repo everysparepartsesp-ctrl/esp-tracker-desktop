@@ -56,8 +56,20 @@ Choose a password when asked. This writes `esp-updater.key` (private) and `esp-u
 2. Tag `desktop-vX.Y.Z` on `main` -> build -> QA on Windows -> owner publishes the draft release -> staff update at next start.
 3. Every installer is shared together with its SHA-256 (the `.sha256` file next to it in the artifact/release). Staff check it as described in `STAFF-GUIDE.md` section 1.
 
+## Tag protection (repo owner, one time)
+Release tags trigger the signed build, so only the owner may create them. In GitHub: repo -> Settings -> Rules -> Rulesets -> New ruleset -> **New tag ruleset**.
+1. Name: `release tags`. Enforcement status: **Active**.
+2. Target tags -> Add target -> Include by pattern: `desktop-v*`.
+3. Bypass list: leave empty (the owner is an admin and can still create tags by turning the ruleset off briefly), or add only the owner account.
+4. Rules: tick **Restrict creations**, **Restrict updates** and **Restrict deletions**. (Tags must never be moved or removed after a build.)
+5. Create. Then check: a non-owner account must get an error when pushing `desktop-v9.9.9`.
+This is a repo setting, not code. The workflow still checks that the tag is on `main`.
+
+## Getting the SHA-256 (separate channel)
+The installer's SHA-256 must reach staff by a different route than the installer itself, otherwise a swapped file would come with a matching hash. Owner: copy the hash from the `.sha256` file of the tag run and send it to staff by phone call, a typed message in the office chat, or read it out in person. Do not put it in the same download folder or email as the `.exe`. Staff compare it as in `STAFF-GUIDE.md` section 1.
+
 ## Known limits
 - No code-signing certificate: SmartScreen warns on first install (`STAFF-GUIDE.md`). In-app updates do not repeat it.
 - Windows 10/11 x64 with WebView2 (preinstalled on current Windows; the installer fetches it if missing).
-- Losing the connection mid-session keeps the current page (so a half-filled form is not lost); the Retry screen appears at start-up or on a failed page load.
+- Losing the connection mid-session keeps the current page (so a half-filled form is not lost); our Retry screen (not the browser error page) appears at start-up or when a page fails to load because there is no connection.
 - Adding another Access host or login provider later needs a change to the allow-list.
