@@ -44,8 +44,8 @@ Run **section 2 first**, and do the **email PIN login first**. Google sign-in is
 6. If a PDF or export is built in the page as a `blob:` link and the viewer shows a Save button: click it and record whether anything is saved. Known risk: it may do nothing. Report only; no code change for this now.
 
 ## 5. Offline / Retry
-0. **Start with Wi-Fi off:** close the app, turn Wi-Fi off, start it. Expected: splash for about 3 s, then our Retry screen. It must **never** stay on "Connecting securely...". Leave Wi-Fi off for 1 minute; the Retry screen stays.
-0b. **Wi-Fi back on -> site opens within ~10 s:** turn Wi-Fi on without touching the app. Expected: the site (login screen or app) opens by itself within about 10 s. Repeat with a click on Retry instead.
+0. **(a) Start with Wi-Fi off, then turn it on.** Close the app, turn Wi-Fi off, start it. Expected: splash for about 3 s, then our Retry screen (never stuck on "Connecting securely..."). Click Retry while still offline: it comes back to the Retry screen. Turn Wi-Fi on without touching the app. Expected: the site (login screen or app) opens by itself within about 10 s. Repeat once, clicking Retry after Wi-Fi is on: the site opens.
+0b. **(b) Start online, turn Wi-Fi off mid-use, then back on.** Start online and sign in. Turn Wi-Fi off, then click a menu item or reload (F5). Expected: our Retry screen (not the browser error page). Turn Wi-Fi on. Expected: the site opens again within about 10 s, with or without a click on Retry. Repeat the drop and recovery a second time in the same session: it must recover again.
 1. Close the app. Turn Wi-Fi off (or unplug). Start the app.
 2. Expected after the splash: our own screen (never the browser's `ERR_NAME_NOT_RESOLVED` page): "Internet connection nahi hai", the line "Connection wapas aate hi app khud reload hoga", and a Retry button. Retry with Wi-Fi still off: stays on this screen.
 3. Turn Wi-Fi on **without** clicking. Expected: reloads into the app within about 10 s on its own (no PIN if the session is still valid).
