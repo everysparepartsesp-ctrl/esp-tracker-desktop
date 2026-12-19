@@ -276,20 +276,27 @@ fn main() {
                 })
                 .build()?;
 
-            // Splash for a short time, then open the site. While offline: show the Retry page
-            // once and keep re-checking every few seconds; open the site as soon as it answers.
+            // Recovery lives here for the whole run. After the splash, open the site as soon as it
+            // answers. Whenever the window is on the Retry page and the site answers again, go back
+            // to the site. It never navigates away from a normal site page. Checked every few seconds.
             let w = win.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(SPLASH_MS));
+                let mut opened = false;
                 loop {
-                    if online() {
-                        if let Ok(u) = Url::parse(APP_URL) {
-                            if w.navigate(u).is_ok() {
-                                break;
+                    let on_retry = is_on_offline_page(&w);
+                    if !opened {
+                        if online() {
+                            if let Ok(u) = Url::parse(APP_URL) {
+                                opened = w.navigate(u).is_ok();
                             }
+                        } else if !on_retry {
+                            go_offline(&w);
                         }
-                    } else if !is_on_offline_page(&w) {
-                        go_offline(&w);
+                    } else if on_retry && online() {
+                        if let Ok(u) = Url::parse(APP_URL) {
+                            let _ = w.navigate(u);
+                        }
                     }
                     std::thread::sleep(Duration::from_millis(RECHECK_MS));
                 }
