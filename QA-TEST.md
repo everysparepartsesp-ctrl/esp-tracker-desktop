@@ -44,6 +44,8 @@ Run **section 2 first**, and do the **email PIN login first**. Google sign-in is
 6. If a PDF or export is built in the page as a `blob:` link and the viewer shows a Save button: click it and record whether anything is saved. Known risk: it may do nothing. Report only; no code change for this now.
 
 ## 5. Offline / Retry
+0. **Start with Wi-Fi off:** close the app, turn Wi-Fi off, start it. Expected: splash for about 3 s, then our Retry screen. It must **never** stay on "Connecting securely...". Leave Wi-Fi off for 1 minute; the Retry screen stays.
+0b. **Wi-Fi back on -> site opens within ~10 s:** turn Wi-Fi on without touching the app. Expected: the site (login screen or app) opens by itself within about 10 s. Repeat with a click on Retry instead.
 1. Close the app. Turn Wi-Fi off (or unplug). Start the app.
 2. Expected after the splash: our own screen (never the browser's `ERR_NAME_NOT_RESOLVED` page): "Internet connection nahi hai", the line "Connection wapas aate hi app khud reload hoga", and a Retry button. Retry with Wi-Fi still off: stays on this screen.
 3. Turn Wi-Fi on **without** clicking. Expected: reloads into the app within about 10 s on its own (no PIN if the session is still valid).
@@ -55,13 +57,20 @@ Run **section 2 first**, and do the **email PIN login first**. Google sign-in is
 2. Click it. Expected: opens in the **default browser**; the app window does not change.
 3. Try a link with `target=_blank` to the app's own page. Expected: opens in the same window, Alt+Left goes back.
 
-## 7. Update check (needs a Windows PC and the signed 0.1.0 installer)
-Release gate: **0.1.1 is not published until steps 1, 2 and 4 PASS.** Step 3 is a quick extra. Use a throw-away GitHub release (or a draft) to hold the test files; never touch the real `latest.json` for this.
-1. **Update works.** Install the signed 0.1.0 on a clean PC (Settings -> Apps shows 0.1.0). Take the signed 0.1.1 build from the tag run. Put its `.exe`, `.sig` and `latest.json` (version `0.1.1`) where the endpoint in `tauri.conf.json` points. Start the app. Expected within about a minute: it downloads, installs and restarts; Settings -> Apps shows 0.1.1; the sign-in screen appears (nothing is kept between launches).
-2. **No downgrade or same version.** With 0.1.1 installed, point `latest.json` at 0.1.0, then at 0.1.1 again. Start the app each time. Expected: no update, no error window, version stays 0.1.1.
-3. (Quick extra) Endpoint unreachable or no newer version: the app starts normally, nothing visible.
-4. **Tamper test (required).** Copy the real `latest.json` and change **only** the `signature` value (for example swap a few characters). Serve that copy as the endpoint. Start the app on 0.1.0 or 0.1.1. Expected: the update is rejected, the installed version does not change, no error window. Then restore the real `latest.json` and repeat step 1 to show the good file still works. Also try a real `.exe` whose `.sig` belongs to a different build: must be rejected.
-If the build is an unsigned test build, mark this section NOT RUN (and 0.1.1 stays unpublished).
+## 7. Update check (needs a Windows PC and the signed build)
+Release gate: **a version is not published until section 5 PASSES on Windows and step 4 (below) PASSES.** Steps 1 and 2 are watched right after publish. Never publish a tampered `latest.json` as the real latest: the real endpoint reaches every installed PC.
+
+1. **Update works (at publish).** On the PC that has the previous version installed, owner publishes the new release. Start the app. Expected within about a minute: it updates itself and restarts; Settings -> Apps shows the new version; the sign-in screen appears. If this fails: staff reinstall by hand and check the SHA-256 that was sent by a separate channel (call or office chat).
+2. **No downgrade (at publish).** On the updated PC, start the app again with nothing newer. Expected: it starts normally, no update, no error window, the version stays the same.
+3. (Quick extra) Endpoint unreachable: the app starts normally, nothing visible.
+4. **Signed-file check (before publish, offline, on the draft release files).**
+   - The `.sig` is VALID for the `.exe` against key `EB4932111D80BF78`.
+   - A 1-bit change to a copy of the `.exe` is REJECTED by the same check.
+   - The `signature` value in `latest.json` is byte-for-byte equal to the content of the `.sig`.
+   Record the three results. The check on the PC itself is the Tauri updater plugin, which is unchanged since 0.1.0.
+If the build is an unsigned test build, mark section 7 NOT RUN (the version stays unpublished).
+
+A test build with its own test key, test pubkey and different identifier is a later item (separate PR, CR + Security first). The production key is never used on a test tag.
 
 ## 8. Report
 Table of step -> PASS/FAIL/NOT RUN, the build file name, Windows version, and answers to: login screen shown at every launch (2.3) and profile folder empty (2.4)? Quote PDF inline or download (4.1)? What mid-session offline showed (5.4)?
