@@ -20,8 +20,8 @@ const APP_URL: &str = "https://ops.everyspareparts.com/";
 const TITLE: &str = "ESP Tracker - Every Spare Parts";
 const SPLASH_MS: u64 = 2500;
 
-// Local offline page URL, set once the window exists.
-static OFFLINE_URL: OnceLock<Url> = OnceLock::new();
+// How often the splash re-checks the connection while the network is down.
+const RECHECK_MS: u64 = 3000;
 // This launch's throwaway WebView2 profile folder (deleted on exit).
 static RUN_DIR: OnceLock<PathBuf> = OnceLock::new();
 
@@ -115,9 +115,27 @@ fn online() -> bool {
         .any(|a| TcpStream::connect_timeout(&a, Duration::from_secs(3)).is_ok())
 }
 
+/// Fixed address of the bundled Retry page (matches `is_local_page`).
+/// Windows serves bundled pages from http://tauri.localhost, other systems from tauri://localhost.
+fn offline_url(windows: bool) -> Url {
+    let s = if windows {
+        "http://tauri.localhost/offline.html"
+    } else {
+        "tauri://localhost/offline.html"
+    };
+    Url::parse(s).expect("fixed offline url")
+}
+
+fn is_on_offline_page(win: &tauri::WebviewWindow) -> bool {
+    win.url()
+        .map(|u| is_local_page(&u) && u.path() == "/offline.html")
+        .unwrap_or(false)
+}
+
+/// Show the Retry page. Never silent: the address is a fixed value, and a failure is logged.
 fn go_offline(win: &tauri::WebviewWindow) {
-    if let Some(u) = OFFLINE_URL.get() {
-        let _ = win.navigate(u.clone());
+    if let Err(e) = win.navigate(offline_url(cfg!(windows))) {
+        eprintln!("retry page failed: {e}");
     }
 }
 
@@ -258,22 +276,22 @@ fn main() {
                 })
                 .build()?;
 
-            if let Ok(local) = win.url() {
-                if let Ok(off) = local.join("offline.html") {
-                    let _ = OFFLINE_URL.set(off);
-                }
-            }
-
-            // Splash for a short time, then open the site (or the Retry screen).
+            // Splash for a short time, then open the site. While offline: show the Retry page
+            // once and keep re-checking every few seconds; open the site as soon as it answers.
             let w = win.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(SPLASH_MS));
-                if online() {
-                    if let Ok(u) = Url::parse(APP_URL) {
-                        let _ = w.navigate(u);
+                loop {
+                    if online() {
+                        if let Ok(u) = Url::parse(APP_URL) {
+                            if w.navigate(u).is_ok() {
+                                break;
+                            }
+                        }
+                    } else if !is_on_offline_page(&w) {
+                        go_offline(&w);
                     }
-                } else {
-                    go_offline(&w);
+                    std::thread::sleep(Duration::from_millis(RECHECK_MS));
                 }
             });
             Ok(())
@@ -285,4 +303,20 @@ fn main() {
                 cleanup_run_dir();
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offline_url_is_fixed_and_local() {
+        let win = offline_url(true);
+        assert_eq!(win.as_str(), "http://tauri.localhost/offline.html");
+        assert!(is_local_page(&win) && is_allowed(&win));
+        let other = offline_url(false);
+        assert_eq!(other.as_str(), "tauri://localhost/offline.html");
+        assert!(is_local_page(&other) && is_allowed(&other));
+        assert_eq!(other.path(), "/offline.html");
+    }
 }

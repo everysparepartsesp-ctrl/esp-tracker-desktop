@@ -44,6 +44,8 @@ Run **section 2 first**, and do the **email PIN login first**. Google sign-in is
 6. If a PDF or export is built in the page as a `blob:` link and the viewer shows a Save button: click it and record whether anything is saved. Known risk: it may do nothing. Report only; no code change for this now.
 
 ## 5. Offline / Retry
+0. **Start with Wi-Fi off:** close the app, turn Wi-Fi off, start it. Expected: splash for about 3 s, then our Retry screen. It must **never** stay on "Connecting securely...". Leave Wi-Fi off for 1 minute; the Retry screen stays.
+0b. **Wi-Fi back on -> site opens within ~10 s:** turn Wi-Fi on without touching the app. Expected: the site (login screen or app) opens by itself within about 10 s. Repeat with a click on Retry instead.
 1. Close the app. Turn Wi-Fi off (or unplug). Start the app.
 2. Expected after the splash: our own screen (never the browser's `ERR_NAME_NOT_RESOLVED` page): "Internet connection nahi hai", the line "Connection wapas aate hi app khud reload hoga", and a Retry button. Retry with Wi-Fi still off: stays on this screen.
 3. Turn Wi-Fi on **without** clicking. Expected: reloads into the app within about 10 s on its own (no PIN if the session is still valid).
@@ -55,13 +57,22 @@ Run **section 2 first**, and do the **email PIN login first**. Google sign-in is
 2. Click it. Expected: opens in the **default browser**; the app window does not change.
 3. Try a link with `target=_blank` to the app's own page. Expected: opens in the same window, Alt+Left goes back.
 
-## 7. Update check (needs a Windows PC and the signed 0.1.0 installer)
-Release gate: **0.1.1 is not published until steps 1, 2 and 4 PASS.** Step 3 is a quick extra. Use a throw-away GitHub release (or a draft) to hold the test files; never touch the real `latest.json` for this.
-1. **Update works.** Install the signed 0.1.0 on a clean PC (Settings -> Apps shows 0.1.0). Take the signed 0.1.1 build from the tag run. Put its `.exe`, `.sig` and `latest.json` (version `0.1.1`) where the endpoint in `tauri.conf.json` points. Start the app. Expected within about a minute: it downloads, installs and restarts; Settings -> Apps shows 0.1.1; the sign-in screen appears (nothing is kept between launches).
-2. **No downgrade or same version.** With 0.1.1 installed, point `latest.json` at 0.1.0, then at 0.1.1 again. Start the app each time. Expected: no update, no error window, version stays 0.1.1.
-3. (Quick extra) Endpoint unreachable or no newer version: the app starts normally, nothing visible.
-4. **Tamper test (required).** Copy the real `latest.json` and change **only** the `signature` value (for example swap a few characters). Serve that copy as the endpoint. Start the app on 0.1.0 or 0.1.1. Expected: the update is rejected, the installed version does not change, no error window. Then restore the real `latest.json` and repeat step 1 to show the good file still works. Also try a real `.exe` whose `.sig` belongs to a different build: must be rejected.
-If the build is an unsigned test build, mark this section NOT RUN (and 0.1.1 stays unpublished).
+## 7. Update check (needs a Windows PC and signed builds)
+Release gate: **a version is not published until steps 2 and 4 PASS on the test variant (7A) and step 1 PASSES once at publish (7B).** Never put test files in the real release: the real endpoint `releases/latest/download/latest.json` reaches every installed PC.
+
+### 7A. Test variant (steps 2 and 4)
+Setup (owner, once): a separate **public** test repo (for example `esp-tracker-desktop-test`) with **no secrets and no workflow**; it only holds releases. A test build is the normal signed build (same signing key, same public key) whose only difference is `plugins.updater.endpoints[0]` = `https://github.com/<owner>/<test-repo>/releases/latest/download/latest.json` and a version like `0.1.2-test.1`. It is built by the release workflow from a test tag (see the note at the end of this section); it can never read the real endpoint.
+1. Install test build `0.1.2-test.1` on a test PC. In the test repo publish a release (not draft, not pre-release) with the `.exe`, `.sig` and `latest.json` of the same build.
+2. **No downgrade or same version (step 2).** `latest.json` = `0.1.2-test.1` (same). Start the app. Then replace `latest.json` with one for `0.1.1`. Start the app. Expected both times: no update, no error window, Settings -> Apps still shows `0.1.2-test.1`.
+3. **Update works on the variant (extra).** Publish `0.1.2-test.2` (built the same way) with a correct `latest.json`. Start the app. Expected within about a minute: it updates and restarts; Settings -> Apps shows `0.1.2-test.2`.
+4. **Tamper test (step 4).** On `0.1.2-test.1`: copy the real `latest.json` of `0.1.2-test.2` and change **only** the `signature` value (swap a few characters), upload it as the test repo's `latest.json`. Start the app. Expected: update rejected, version unchanged, no error window. Repeat with a correct `latest.json` but an `.exe` from a different build (its `.sig` does not match): rejected. Finally restore the correct files and repeat step 3 to show a good file still installs.
+5. Delete the test repo's releases when done. Uninstall the variant.
+
+### 7B. Real update path (step 1, once at publish)
+On the PC that has the published 0.1.0 installed: publish the new release (owner), then start the app. Expected within about a minute: it updates itself and restarts; Settings -> Apps shows the new version; the sign-in screen appears. Then start it again with nothing newer: starts normally, no error window.
+If the build is an unsigned test build, mark section 7 NOT RUN (the version stays unpublished).
+
+Workflow note (for CR and Security, not yet in the workflow): the key and the public key are not touched. A test build needs a workflow change: a second tag pattern `desktop-test-v*`, a `--config` override carrying only the test endpoint, and no draft release in the real repo for that tag (the owner uploads the files to the test repo by hand). The tag ruleset gets that pattern added to its list.
 
 ## 8. Report
 Table of step -> PASS/FAIL/NOT RUN, the build file name, Windows version, and answers to: login screen shown at every launch (2.3) and profile folder empty (2.4)? Quote PDF inline or download (4.1)? What mid-session offline showed (5.4)?
