@@ -57,22 +57,20 @@ Run **section 2 first**, and do the **email PIN login first**. Google sign-in is
 2. Click it. Expected: opens in the **default browser**; the app window does not change.
 3. Try a link with `target=_blank` to the app's own page. Expected: opens in the same window, Alt+Left goes back.
 
-## 7. Update check (needs a Windows PC and signed builds)
-Release gate: **a version is not published until steps 2 and 4 PASS on the test variant (7A) and step 1 PASSES once at publish (7B).** Never put test files in the real release: the real endpoint `releases/latest/download/latest.json` reaches every installed PC.
+## 7. Update check (needs a Windows PC and the signed build)
+Release gate: **a version is not published until section 5 PASSES on Windows and step 4 (below) PASSES.** Steps 1 and 2 are watched right after publish. Never publish a tampered `latest.json` as the real latest: the real endpoint reaches every installed PC.
 
-### 7A. Test variant (steps 2 and 4)
-Setup (owner, once): a separate **public** test repo (for example `esp-tracker-desktop-test`) with **no secrets and no workflow**; it only holds releases. A test build is the normal signed build (same signing key, same public key) whose only difference is `plugins.updater.endpoints[0]` = `https://github.com/<owner>/<test-repo>/releases/latest/download/latest.json` and a version like `0.1.2-test.1`. It is built by the release workflow from a test tag (see the note at the end of this section); it can never read the real endpoint.
-1. Install test build `0.1.2-test.1` on a test PC. In the test repo publish a release (not draft, not pre-release) with the `.exe`, `.sig` and `latest.json` of the same build.
-2. **No downgrade or same version (step 2).** `latest.json` = `0.1.2-test.1` (same). Start the app. Then replace `latest.json` with one for `0.1.1`. Start the app. Expected both times: no update, no error window, Settings -> Apps still shows `0.1.2-test.1`.
-3. **Update works on the variant (extra).** Publish `0.1.2-test.2` (built the same way) with a correct `latest.json`. Start the app. Expected within about a minute: it updates and restarts; Settings -> Apps shows `0.1.2-test.2`.
-4. **Tamper test (step 4).** On `0.1.2-test.1`: copy the real `latest.json` of `0.1.2-test.2` and change **only** the `signature` value (swap a few characters), upload it as the test repo's `latest.json`. Start the app. Expected: update rejected, version unchanged, no error window. Repeat with a correct `latest.json` but an `.exe` from a different build (its `.sig` does not match): rejected. Finally restore the correct files and repeat step 3 to show a good file still installs.
-5. Delete the test repo's releases when done. Uninstall the variant.
-
-### 7B. Real update path (step 1, once at publish)
-On the PC that has the published 0.1.0 installed: publish the new release (owner), then start the app. Expected within about a minute: it updates itself and restarts; Settings -> Apps shows the new version; the sign-in screen appears. Then start it again with nothing newer: starts normally, no error window.
+1. **Update works (at publish).** On the PC that has the previous version installed, owner publishes the new release. Start the app. Expected within about a minute: it updates itself and restarts; Settings -> Apps shows the new version; the sign-in screen appears. If this fails: staff reinstall by hand and check the SHA-256 that was sent by a separate channel (call or office chat).
+2. **No downgrade (at publish).** On the updated PC, start the app again with nothing newer. Expected: it starts normally, no update, no error window, the version stays the same.
+3. (Quick extra) Endpoint unreachable: the app starts normally, nothing visible.
+4. **Signed-file check (before publish, offline, on the draft release files).**
+   - The `.sig` is VALID for the `.exe` against key `EB4932111D80BF78`.
+   - A 1-bit change to a copy of the `.exe` is REJECTED by the same check.
+   - The `signature` value in `latest.json` is byte-for-byte equal to the content of the `.sig`.
+   Record the three results. The check on the PC itself is the Tauri updater plugin, which is unchanged since 0.1.0.
 If the build is an unsigned test build, mark section 7 NOT RUN (the version stays unpublished).
 
-Workflow note (for CR and Security, not yet in the workflow): the key and the public key are not touched. A test build needs a workflow change: a second tag pattern `desktop-test-v*`, a `--config` override carrying only the test endpoint, and no draft release in the real repo for that tag (the owner uploads the files to the test repo by hand). The tag ruleset gets that pattern added to its list.
+A test build with its own test key, test pubkey and different identifier is a later item (separate PR, CR + Security first). The production key is never used on a test tag.
 
 ## 8. Report
 Table of step -> PASS/FAIL/NOT RUN, the build file name, Windows version, and answers to: login screen shown at every launch (2.3) and profile folder empty (2.4)? Quote PDF inline or download (4.1)? What mid-session offline showed (5.4)?
