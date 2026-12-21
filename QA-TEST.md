@@ -26,7 +26,7 @@ Run **section 2 first**, and do the **email PIN login first**. Google sign-in is
 5. Wrong PIN once. Expected: Access error stays in-app, retry works.
 6. Note: did any step open Edge/Chrome? Which URL? (write the host only)
 
-## 2b. Security checks 
+## 2b. Security checks
 1. Press F12 and Ctrl+Shift+I. Expected: no DevTools open.
 2. In the app, click a link to `http://example.com` (if one can be made). Expected: nothing loads in the app; at most the default browser opens `https` links.
 3. Expected: nothing listens on a debugging port (QA lead may run `netstat -ano | findstr 9222`: no result).
@@ -47,10 +47,14 @@ Run **section 2 first**, and do the **email PIN login first**. Google sign-in is
 0. **(a) Start with Wi-Fi off, then turn it on.** Close the app, turn Wi-Fi off, start it. Expected: splash for about 3 s, then our Retry screen (never stuck on "Connecting securely..."). Click Retry while still offline: it comes back to the Retry screen. Turn Wi-Fi on without touching the app. Expected: the site (login screen or app) opens by itself within about 10 s. Repeat once, clicking Retry after Wi-Fi is on: the site opens.
 0b. **(b) Start online, turn Wi-Fi off mid-use, then back on.** Start online and sign in. Turn Wi-Fi off, then click a menu item or reload (F5). Expected: our Retry screen (not the browser error page). Turn Wi-Fi on. Expected: the site opens again within about 10 s, with or without a click on Retry. Repeat the drop and recovery a second time in the same session: it must recover again.
 1. Close the app. Turn Wi-Fi off (or unplug). Start the app.
-2. Expected after the splash: our own screen (never the browser's `ERR_NAME_NOT_RESOLVED` page): "Internet connection nahi hai", the line "Connection wapas aate hi app khud reload hoga", and a Retry button. Retry with Wi-Fi still off: stays on this screen.
+2. Expected after the splash: our own screen (never the browser's `ERR_NAME_NOT_RESOLVED` page): the heading "Connection Problem", the line "Please be patient. Reconnect shortly", and a Retry button. Retry with Wi-Fi still off: stays on this screen.
 3. Turn Wi-Fi on **without** clicking. Expected: reloads into the app within about 10 s on its own (no PIN if the session is still valid).
 4. Start the app online, sign in, then turn Wi-Fi off and click another menu item. Expected: our Retry screen, not the browser error page.
 5. (Older note) Logged in, turn Wi-Fi off, click another menu item. Expected: Retry screen **or** an in-page error; note exactly which. Turn Wi-Fi on; expected app recovers (auto, or via Retry).
+
+### 5b. No right-click menu on local pages
+1. On the splash and on the Retry screen, right-click anywhere. Expected: no menu.
+2. On the site (sign-in page and a form field), right-click, and use Ctrl+C / Ctrl+V in a field. Expected: the normal menu and copy/paste still work.
 
 ## 6. External link
 1. Find any link that leaves the site (e.g. an `https://example.com` link in a quote note or client field).
@@ -61,7 +65,7 @@ Run **section 2 first**, and do the **email PIN login first**. Google sign-in is
 Release gate: **a version is not published until section 5 PASSES on Windows and step 4 (below) PASSES.** Steps 1 and 2 are watched right after publish. Never publish a tampered `latest.json` as the real latest: the real endpoint reaches every installed PC.
 
 1. **Update works (at publish).** On the PC that has the previous version installed, owner publishes the new release. Start the app. Expected within about a minute: it updates itself and restarts; Settings -> Apps shows the new version; the sign-in screen appears. If this fails: staff reinstall by hand and check the SHA-256 that was sent by a separate channel (call or office chat).
-2. **No downgrade (at publish).** On the updated PC, start the app again with nothing newer. Expected: it starts normally, no update, no error window, the version stays the same.
+2. **Same version, no re-install (at publish).** On the updated PC, start the app again with nothing newer. Expected: it starts normally, no update, no error window, the version stays the same. (A real downgrade test needs the test-key variant, a later item.)
 3. (Quick extra) Endpoint unreachable: the app starts normally, nothing visible.
 4. **Signed-file check (before publish, offline, on the draft release files).**
    - The `.sig` is VALID for the `.exe` against key `EB4932111D80BF78`.

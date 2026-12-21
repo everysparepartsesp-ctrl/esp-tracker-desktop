@@ -15,7 +15,7 @@ This repo holds wrapper code only: no site code, no client data, no secrets.
 | Icon | From the official ESP logo (`src-tauri/icons/`). NSIS installer adds Start menu and Desktop shortcuts, installs per user (no admin). |
 | Splash | `ui/index.html`: logo + "Connecting securely..." for 2.5 s, then the site. |
 | Allowed pages | Only `https://ops.everyspareparts.com/*` and the Cloudflare Access login host (constant `ACCESS_HOST` in `src-tauri/src/main.rs`, taken from the site's login redirect), plus the bundled local pages and `blob:` from the site's own origin. `file:`, `data:`, `javascript:` and `http:` are blocked. Every other `https` link, `target=_blank` and `window.open` open in the default browser. |
-| Offline | `ui/offline.html`: "Internet connection nahi hai / Connection wapas aate hi app khud reload hoga" + Retry. Shown at start-up when the site is unreachable and after a page load when it cannot be reached; re-checks every 5 s and on the browser `online` event, then returns to the site. |
+| Offline | `ui/offline.html`: "Connection Problem / Please be patient. Reconnect shortly" + Retry. Shown at start-up when the site is unreachable and after a page load when it cannot be reached; the app re-checks every 3 s and returns to the site once it answers. No right-click menu on the bundled pages (`ui/local.js`). |
 | Print | Ctrl+P and the in-app Print use WebView2's own `window.print()`. A downloaded `.pdf` from the site opens in the default PDF viewer. A `target=_blank` link to the site opens in the same window (Alt+Left goes back). Whether the quote PDF is inline or a download is recorded in QA step 4.1. |
 | Update | Tauri updater, signed, checked once at start-up, passive install, restart. Never installs a downgrade. |
 
