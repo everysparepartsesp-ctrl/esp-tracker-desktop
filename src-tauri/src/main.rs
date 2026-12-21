@@ -4,6 +4,7 @@
 
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -105,8 +106,17 @@ fn open_external(app: &tauri::AppHandle, url: &Url) {
     }
 }
 
-/// Quick check that the site host can be reached on port 443.
+// Result of the latest connectivity check; lets the navigation hook decide without blocking.
+static LAST_ONLINE: AtomicBool = AtomicBool::new(true);
+
+/// Quick check that the site host can be reached on port 443. Remembers the result.
 fn online() -> bool {
+    let r = probe();
+    LAST_ONLINE.store(r, Ordering::Relaxed);
+    r
+}
+
+fn probe() -> bool {
     let Ok(addrs) = (APP_HOST, 443u16).to_socket_addrs() else {
         return false;
     };
@@ -215,6 +225,16 @@ fn main() {
                 // Nothing stays on the PC: no cookies, cache or profile on disk. Staff sign in at every launch.
                 .incognito(true)
                 .on_navigation(move |url| {
+                    // Retry clicked while the last check said offline: stay on the Retry page.
+                    // Starting a load that must fail (and then switching pages under it) leaves
+                    // the window blank.
+                    if is_remote_allowed(url) && !LAST_ONLINE.load(Ordering::Relaxed) {
+                        if let Some(w) = h_nav.get_webview_window("main") {
+                            if is_on_offline_page(&w) {
+                                return false;
+                            }
+                        }
+                    }
                     if is_allowed(url) {
                         true
                     } else {

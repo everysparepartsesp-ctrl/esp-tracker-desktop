@@ -52,6 +52,12 @@ Run **section 2 first**, and do the **email PIN login first**. Google sign-in is
 4. Start the app online, sign in, then turn Wi-Fi off and click another menu item. Expected: our Retry screen, not the browser error page.
 5. (Older note) Logged in, turn Wi-Fi off, click another menu item. Expected: Retry screen **or** an in-page error; note exactly which. Turn Wi-Fi on; expected app recovers (auto, or via Retry).
 
+### 5a. Retry clicked while offline
+1. Wi-Fi off, Retry screen showing. Click Retry several times (also quickly). **Pass rule: no blank flash at all** (not even for a second; 0.1.4 flashed blank for about 1 s before the Retry page came back by itself). The Retry screen stays put, no freeze or hang, and the window stays usable (title bar buttons, resize). Any flash = FAIL.
+2. Turn Wi-Fi on without touching the app. Expected: the site opens by itself within about 3-6 s.
+3. A Retry click in that gap (Wi-Fi just came back) may do nothing for one 3 s tick; it must never blank or hang the window. Repeat 1-2 twice in the same session.
+4. Start online, sign in, turn Wi-Fi off, click a menu item (Retry screen), click Retry while still offline, then turn Wi-Fi on: same expectations.
+
 ### 5b. No right-click menu on local pages
 1. On the splash and on the Retry screen, right-click anywhere. Expected: no menu.
 2. On the site (sign-in page and a form field), right-click, and use Ctrl+C / Ctrl+V in a field. Expected: the normal menu and copy/paste still work.
