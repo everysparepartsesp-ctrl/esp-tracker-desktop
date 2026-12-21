@@ -28,7 +28,7 @@ Is app mein address bar nahi hai; ye sirf ESP Tracker kholta hai. Koi dusra link
 - Agar PDF download hoti hai, wo apne aap PDF viewer mein khul jayegi; wahan se Print karo.
 
 ## 5. Internet nahi ho to
-"Internet connection nahi hai" screen aayegi. Connection wapas aate hi app khud reload hogi, ya **Retry** dabao.
+"Connection Problem" screen aayegi ("Please be patient. Reconnect shortly"). Connection wapas aate hi app khud reload hogi, ya **Retry** dabao.
 
 ## 6. Update
 Naya version aane par app start hote hi khud update ho kar dobara khul jati hai. Kuch karna nahi hai.
