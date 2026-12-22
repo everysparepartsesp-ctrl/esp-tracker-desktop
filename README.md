@@ -17,6 +17,8 @@ This repo holds wrapper code only: no site code, no client data, no secrets.
 | Allowed pages | Only `https://ops.everyspareparts.com/*` and the Cloudflare Access login host (constant `ACCESS_HOST` in `src-tauri/src/main.rs`, taken from the site's login redirect), plus the bundled local pages and `blob:` from the site's own origin. `file:`, `data:`, `javascript:` and `http:` are blocked. Every other `https` link, `target=_blank` and `window.open` open in the default browser. |
 | Offline | `ui/offline.html`: "Connection Problem / Please be patient. Reconnect shortly" + Retry. Shown at start-up when the site is unreachable and after a page load when it cannot be reached; the app re-checks every 3 s and returns to the site once it answers. No right-click menu on the bundled pages (`ui/local.js`). |
 | Print | Ctrl+P and the in-app Print use WebView2's own `window.print()`. A downloaded `.pdf` from the site opens in the default PDF viewer. A `target=_blank` link to the site opens in the same window (Alt+Left goes back). Whether the quote PDF is inline or a download is recorded in QA step 4.1. |
+| Device email | First launch (new install, or first launch after an update from 0.1.x) shows `ui/firstrun.html`; the site opens only after an address is saved. Saved alone in `%APPDATA%\com.everyspareparts.esptracker\device-email.txt` (not in the per-launch profile folder; removed by the uninstaller, kept on updates). Sent as the header `X-ESP-Device-Email` (one constant, `HEADER_NAME` in `src-tauri/src/device.rs`) **only** on a document load (`GET`) of `https://ops.everyspareparts.com/login`, through a native WebView2 request filter. Never to the Access host, other paths, sub-resources, XHR or POST; never logged. **Ctrl+Shift+E** opens the page again to change it. |
+| Right-click | Native WebView2 menu filter: text fields keep Cut, Copy, Paste, Select all; no menu anywhere else. Keyboard shortcuts (Ctrl+P, Ctrl+C/V/A) are untouched. |
 | Update | Tauri updater, signed, checked once at start-up, passive install, restart. Never installs a downgrade. |
 
 ### Cloudflare Access login
@@ -24,7 +26,7 @@ The site answers 302 to the Access login host and sets `CF_AppSession`; after th
 **Google sign-in is blocked by Google inside embedded webviews (`disallowed_useragent`); the email PIN works.** Not yet verified on a real WebView2: the PIN flow, the login screen at every launch and an empty profile folder (`QA-TEST.md` section 2).
 
 ## Security rules built in
-1. The remote site gets no IPC: no capability lists any command or plugin, `withGlobalTauri` is false. Updater and opener are used from Rust only.
+1. The remote site gets no IPC: the only capability has no `remote` entry and grants one command, `save_device_email`, to the bundled pages; `withGlobalTauri` is false. The command re-checks that the caller is a bundled page and validates the address (one ASCII address, 254 characters or fewer). Updater and opener are used from Rust only.
 2. Navigation allow-list as above (`on_navigation`, `on_new_window`, `on_download`).
 3. Updater: public key in `tauri.conf.json`, one HTTPS `latest.json` endpoint, signed updates only, no downgrade (explicit version comparator). Private key and password only as Actions secrets.
 4. `.devtools(false)`; no remote-debugging argument is set anywhere.
@@ -67,6 +69,9 @@ This is a repo setting, not code. The workflow still checks that the tag is on `
 
 ## Getting the SHA-256 (separate channel)
 The installer's SHA-256 must reach staff by a different route than the installer itself, otherwise a swapped file would come with a matching hash. Owner: copy the hash from the `.sha256` file of the tag run and send it to staff by phone call, a typed message in the office chat, or read it out in person. Do not put it in the same download folder or email as the `.exe`. Staff compare it as in `STAFF-GUIDE.md` section 1.
+
+## Test key
+`TEST-KEY-PLAN.md` describes (document only) how to test downgrade and tampered updates with a separate test key. No key exists yet.
 
 ## Known limits
 - No code-signing certificate: SmartScreen warns on first install (`STAFF-GUIDE.md`). In-app updates do not repeat it.

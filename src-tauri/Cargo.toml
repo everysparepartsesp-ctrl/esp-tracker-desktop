@@ -1,6 +1,6 @@
 [package]
 name = "esp-tracker-desktop"
-version = "0.1.5"
+version = "0.2.0"
 description = "ESP Tracker Windows wrapper"
 edition = "2021"
 rust-version = "1.77"
@@ -16,6 +16,11 @@ tauri-plugin-single-instance = "2.5"
 # Needed by the tauri::generate_context! macro (standard Tauri v2 template).
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# Windows only: native WebView2 hooks (versions match the ones Tauri/wry already use).
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_UI_Input_KeyboardAndMouse"] }
 
 [profile.release]
 codegen-units = 1

@@ -10,3 +10,10 @@ body{font-family:"Segoe UI",system-ui,sans-serif;background:#fff;color:#1f2d27}
 .sub{color:#555;font-size:16px;margin:0 0 10px}
 button{background:#23975a;color:#fff;border:0;border-radius:8px;padding:12px 44px;font-size:18px;font-weight:600;cursor:pointer}
 button:disabled{opacity:.6;cursor:default}
+.title{font-size:26px;margin:0}
+input[type=text]{width:340px;max-width:80vw;padding:11px 12px;font-size:17px;border:1px solid #9bb3a6;border-radius:8px;outline:none}
+input[type=text]:focus{border-color:#23975a;box-shadow:0 0 0 2px #cfe8da}
+.error{color:#a63d1f;font-size:15px;margin:0;max-width:420px}
+.row{display:flex;gap:12px}
+button.secondary{background:#e6eee9;color:#1f2d27}
+[hidden]{display:none!important}
