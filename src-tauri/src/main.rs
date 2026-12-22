@@ -353,7 +353,11 @@ fn main() {
             #[cfg(windows)]
             {
                 let h = app.handle().clone();
-                winhooks::attach(&win, std::sync::Arc::new(move || open_email_page(&h, true)));
+                // Without a saved email the shortcut opens the plain first-run page (no Cancel).
+                winhooks::attach(
+                    &win,
+                    std::sync::Arc::new(move || open_email_page(&h, device::current().is_some())),
+                );
             }
 
             // Recovery lives here for the whole run. After the splash, open the site as soon as it

@@ -1,5 +1,5 @@
 //! Windows-only WebView2 hooks, all through native events (no script is injected into any page):
-//! 1. the device-email header on the top-level GET of /login only,
+//! 1. the device-email header on the document-load GET of /login only,
 //! 2. a native right-click menu filter,
 //! 3. the Ctrl+Shift+E shortcut that opens the "change email" page.
 //! A hook that cannot be attached is logged and skipped; the header hook fails closed (no header).

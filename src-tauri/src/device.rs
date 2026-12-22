@@ -74,7 +74,7 @@ fn write_file(app: &AppHandle, email: &str) -> std::io::Result<()> {
     std::fs::rename(&tmp, &path)
 }
 
-/// True for a top-level GET of exactly https://<APP_HOST>/login (any query), nothing else.
+/// True for a document-load GET of exactly https://<APP_HOST>/login (any query), nothing else.
 pub fn is_login_get(method: &str, uri: &str) -> bool {
     if !method.eq_ignore_ascii_case("GET") {
         return false;
