@@ -20,6 +20,8 @@ App par abhi company ka code-signing certificate nahi hai, isliye Windows pehli 
 4. **App kholne par har baar sign in karna hai.** Is PC par login, cookies ya cache nahi rehta, isliye har launch par email + PIN dobara daalo.
 Is app mein address bar nahi hai; ye sirf ESP Tracker kholta hai. Koi dusra link click karoge to wo aapke normal browser mein khulega.
 
+5. **Pehli baar (aur update ke baad pehle launch par)** app aapka **office email** maangegi. Ek hi valid email likho aur Save dabao. Dobara nahi poochegi. Email badalna ho to app mein **Ctrl+Shift+E** dabao.
+
 **Shared PC par:** kaam khatam hone par app ke andar **Sign out** zaroor karo, taaki agla banda aapke account se na khule. Login sirf **email PIN** se hota hai (Google se sign-in is app mein kaam nahi karta).
 
 ## 4. Print (quote PDF)

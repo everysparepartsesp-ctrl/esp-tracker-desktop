@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "ESP Tracker",
-  "version": "0.1.5",
+  "version": "0.2.0",
   "identifier": "com.everyspareparts.esptracker",
   "build": {
     "frontendDist": "../ui"
@@ -10,7 +10,7 @@
     "withGlobalTauri": false,
     "windows": [],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src https://ops.everyspareparts.com"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src https://ops.everyspareparts.com ipc: http://ipc.localhost"
     }
   },
   "bundle": {
@@ -29,6 +29,7 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser",
+        "installerHooks": "installer-hooks.nsh",
         "installerIcon": "icons/icon.ico",
         "displayLanguageSelector": false,
         "languages": ["English"]

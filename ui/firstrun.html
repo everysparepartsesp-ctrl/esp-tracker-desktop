@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>ESP Tracker</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="app.css"></head>
+<body class="center">
+  <img src="logo.png" alt="ESP - Every Spare Parts" width="120" height="120">
+  <h1 class="title">Your work email</h1>
+  <p class="sub">Enter your office email address (needed once on this PC).<br>Apna office email address likho (is PC par sirf ek baar).</p>
+  <input id="email" type="text" inputmode="email" autocomplete="off" spellcheck="false" maxlength="254" placeholder="name@company.com" aria-label="Work email">
+  <p id="error" class="error" role="alert" hidden></p>
+  <div class="row">
+    <button id="save" type="button">Save</button>
+    <button id="cancel" type="button" class="secondary" hidden>Cancel</button>
+  </div>
+  <script src="local.js"></script>
+  <script src="firstrun.js"></script>
+</body></html>

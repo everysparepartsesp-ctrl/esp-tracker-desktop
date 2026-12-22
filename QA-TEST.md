@@ -31,6 +31,17 @@ Run **section 2 first**, and do the **email PIN login first**. Google sign-in is
 2. In the app, click a link to `http://example.com` (if one can be made). Expected: nothing loads in the app; at most the default browser opens `https` links.
 3. Expected: nothing listens on a debugging port (QA lead may run `netstat -ano | findstr 9222`: no result).
 
+## 2c. Device email (0.2.0)
+Needs the web side (staging first, then production) that reads the header. Test with a made-up address.
+1. **First run (new install) and first launch after an update from 0.1.x:** start the app. Expected: splash, then the page "Your work email". The site is **not** opened and the Access screen does not appear before the address is saved. PASS/FAIL.
+2. Type `not an email`, press Save. Expected: a short error, nothing saved, still on this page. Also try `a@b`, an address with a space, and a very long one. All rejected.
+3. Type a valid address, press Save. Expected: the site opens (login screen). Close and start the app again: the email page does **not** show again.
+4. Press **Ctrl+Shift+E** on the site. Expected: the email page opens with a Cancel button. Cancel returns to the site. Save a different address returns to the site. Ctrl+P, Ctrl+C and Ctrl+V still work as before.
+5. File check: `%APPDATA%\com.everyspareparts.esptracker\device-email.txt` exists, contains only the address, and is **not** under `%LOCALAPPDATA%\com.everyspareparts.esptracker\run-*`. After closing the app the `run-*` folder is gone and the email file is still there.
+6. **Header, checked on the server side (Dev-C or MD, staging log):** the header `X-ESP-Device-Email` is present on the top-level `GET /login` (including when reached by a redirect from the Access screen) and **absent** on: the Access host, `POST /login`, any other path, images/scripts/XHR/fetch calls. Record what the log shows.
+7. Uninstall the app (Settings -> Apps). Expected: the email file is gone. Update to a newer build instead: the file stays.
+8. IPC (reviewed in the diff, not clicked): `src-tauri/capabilities/default.json` has no `remote` entry and lists only `allow-save-device-email`; `withGlobalTauri` is false.
+
 ## 3. Create a quote (made-up data)
 1. New quote: client "Sample Trading LLC", project code P1, assign to the test user, customer ref "TEST-REF-1".
 2. Expected: quote number is issued, shows in the list, status Draft. Sign-out/in keeps it.
@@ -62,6 +73,13 @@ Run **section 2 first**, and do the **email PIN login first**. Google sign-in is
 1. On the splash and on the Retry screen, right-click anywhere. Expected: no menu.
 2. On the site (sign-in page and a form field), right-click, and use Ctrl+C / Ctrl+V in a field. Expected: the normal menu and copy/paste still work.
 
+### 5c. Native right-click menu (0.2.0)
+1. On the splash, the Retry page and the email page: right-click anywhere. Expected: no menu.
+2. On the site, right-click in a text field. Expected: a menu with only Cut, Copy, Paste and Select all (Cut/Copy greyed when nothing is selected). No Back/Reload/Save as/Inspect/Print/Translate or emoji entries.
+3. On the site, right-click on plain text, a link, an image, a table and the page background. Expected: no menu at all.
+4. Ctrl+C, Ctrl+V, Ctrl+A and Ctrl+P (quote PDF print) still work with the keyboard. F12 and Ctrl+Shift+I still do nothing. A `target=_blank` link still opens in the browser or the same window as in section 6.
+5. Record the exact entries shown in step 2. The filter is an exact-name allowlist (`cut`, `copy`, `paste`, `selectAll`); if an expected entry is missing, report the name WebView2 uses, do not loosen the filter.
+
 ## 6. External link
 1. Find any link that leaves the site (e.g. an `https://example.com` link in a quote note or client field).
 2. Click it. Expected: opens in the **default browser**; the app window does not change.
@@ -79,6 +97,7 @@ Release gate: **a version is not published until section 5 PASSES on Windows and
    - The `signature` value in `latest.json` is byte-for-byte equal to the content of the `.sig`.
    Record the three results. The check on the PC itself is the Tauri updater plugin, which is unchanged since 0.1.0.
 If the build is an unsigned test build, mark section 7 NOT RUN (the version stays unpublished).
+A real downgrade and a tampered-update run need the test-key variant: see `TEST-KEY-PLAN.md` (a later run on one PC; no key exists yet).
 
 A test build with its own test key, test pubkey and different identifier is a later item (separate PR, CR + Security first). The production key is never used on a test tag.
 

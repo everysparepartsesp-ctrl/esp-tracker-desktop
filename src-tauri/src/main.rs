@@ -2,6 +2,10 @@
 // No address bar, no tabs. Other links go to the default browser.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod device;
+#[cfg(windows)]
+mod winhooks;
+
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,7 +13,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent};
-use tauri::{Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::UpdaterExt;
 
@@ -21,6 +25,8 @@ const APP_URL: &str = "https://ops.everyspareparts.com/";
 const TITLE: &str = "ESP Tracker - Every Spare Parts";
 const SPLASH_MS: u64 = 2500;
 
+// True once the site has been opened in this run (shared by the start-up loop and the email page).
+static OPENED: AtomicBool = AtomicBool::new(false);
 // How often the splash re-checks the connection while the network is down.
 const RECHECK_MS: u64 = 3000;
 // This launch's throwaway WebView2 profile folder (deleted on exit).
@@ -125,21 +131,34 @@ fn probe() -> bool {
         .any(|a| TcpStream::connect_timeout(&a, Duration::from_secs(3)).is_ok())
 }
 
-/// Fixed address of the bundled Retry page (matches `is_local_page`).
+/// Fixed address of a bundled page (matches `is_local_page`).
 /// Windows serves bundled pages from http://tauri.localhost, other systems from tauri://localhost.
-fn offline_url(windows: bool) -> Url {
-    let s = if windows {
-        "http://tauri.localhost/offline.html"
+fn local_url(windows: bool, path_and_query: &str) -> Url {
+    let base = if windows {
+        "http://tauri.localhost"
     } else {
-        "tauri://localhost/offline.html"
+        "tauri://localhost"
     };
-    Url::parse(s).expect("fixed offline url")
+    Url::parse(&format!("{base}/{path_and_query}")).expect("fixed local url")
+}
+
+fn offline_url(windows: bool) -> Url {
+    local_url(windows, "offline.html")
+}
+
+/// The email page. `change` shows a Cancel button (opened with the shortcut, not first run).
+fn firstrun_url(windows: bool, change: bool) -> Url {
+    local_url(windows, if change { "firstrun.html?change=1" } else { "firstrun.html" })
+}
+
+fn is_on_local_page(win: &tauri::WebviewWindow, path: &str) -> bool {
+    win.url()
+        .map(|u| is_local_page(&u) && u.path() == path)
+        .unwrap_or(false)
 }
 
 fn is_on_offline_page(win: &tauri::WebviewWindow) -> bool {
-    win.url()
-        .map(|u| is_local_page(&u) && u.path() == "/offline.html")
-        .unwrap_or(false)
+    is_on_local_page(win, "/offline.html")
 }
 
 /// Show the Retry page. Never silent: the address is a fixed value, and a failure is logged.
@@ -147,6 +166,36 @@ fn go_offline(win: &tauri::WebviewWindow) {
     if let Err(e) = win.navigate(offline_url(cfg!(windows))) {
         eprintln!("retry page failed: {e}");
     }
+}
+
+/// Open the email page (first run, or "change email" from the shortcut).
+fn open_email_page(app: &AppHandle, change: bool) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Some(w) = app.get_webview_window("main") {
+            if let Err(e) = w.navigate(firstrun_url(cfg!(windows), change)) {
+                eprintln!("email page failed: {e}");
+            }
+        }
+    });
+}
+
+/// After the address is saved: back to the site (or the Retry page when offline).
+pub(crate) fn after_email_saved(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Some(w) = app.get_webview_window("main") {
+            if online() {
+                if let Ok(u) = Url::parse(APP_URL) {
+                    if w.navigate(u).is_ok() {
+                        OPENED.store(true, Ordering::Relaxed);
+                    }
+                }
+            } else {
+                go_offline(&w);
+            }
+        }
+    });
 }
 
 async fn check_update(app: tauri::AppHandle) -> tauri_plugin_updater::Result<()> {
@@ -167,6 +216,7 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_opener::init())
+        .invoke_handler(tauri::generate_handler![device::save_device_email])
         .setup(|app| {
             // Updater is optional: a bad or missing key/endpoint must never stop the app.
             if let Err(e) = app
@@ -187,6 +237,9 @@ fn main() {
                     }
                 });
             }
+
+            // Saved device email (if any) is read before the window exists.
+            device::load(app.handle());
 
             // Crash-safe sweep before the window exists, then a fresh profile for this launch.
             let data_dir = app
@@ -296,19 +349,35 @@ fn main() {
                 })
                 .build()?;
 
+            // Native WebView2 hooks (login header, right-click menu filter, change-email shortcut).
+            #[cfg(windows)]
+            {
+                let h = app.handle().clone();
+                winhooks::attach(&win, std::sync::Arc::new(move || open_email_page(&h, true)));
+            }
+
             // Recovery lives here for the whole run. After the splash, open the site as soon as it
             // answers. Whenever the window is on the Retry page and the site answers again, go back
             // to the site. It never navigates away from a normal site page. Checked every few seconds.
             let w = win.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(SPLASH_MS));
-                let mut opened = false;
                 loop {
+                    // No saved email yet: ask for it before the site is ever opened.
+                    if device::current().is_none() {
+                        if !is_on_local_page(&w, "/firstrun.html") {
+                            let _ = w.navigate(firstrun_url(cfg!(windows), false));
+                        }
+                        std::thread::sleep(Duration::from_millis(RECHECK_MS));
+                        continue;
+                    }
                     let on_retry = is_on_offline_page(&w);
-                    if !opened {
+                    if !OPENED.load(Ordering::Relaxed) {
                         if online() {
                             if let Ok(u) = Url::parse(APP_URL) {
-                                opened = w.navigate(u).is_ok();
+                                if w.navigate(u).is_ok() {
+                                    OPENED.store(true, Ordering::Relaxed);
+                                }
                             }
                         } else if !on_retry {
                             go_offline(&w);
@@ -345,5 +414,17 @@ mod tests {
         assert_eq!(other.as_str(), "tauri://localhost/offline.html");
         assert!(is_local_page(&other) && is_allowed(&other));
         assert_eq!(other.path(), "/offline.html");
+    }
+
+    #[test]
+    fn email_page_urls_are_local() {
+        for w in [true, false] {
+            for change in [true, false] {
+                let u = firstrun_url(w, change);
+                assert!(is_local_page(&u) && is_allowed(&u));
+                assert_eq!(u.path(), "/firstrun.html");
+                assert_eq!(u.query().is_some(), change);
+            }
+        }
     }
 }
