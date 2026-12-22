@@ -35,6 +35,9 @@ Is app mein address bar nahi hai; ye sirf ESP Tracker kholta hai. Koi dusra link
 ## 6. Update
 Naya version aane par app start hote hi khud update ho kar dobara khul jati hai. Kuch karna nahi hai.
 
+## 6b. PIN baar baar nahi aayegi (0.2.2)
+Ek baar PIN daalne ke baad, Cloudflare session ki muddat tak (abhi max 1 din) app dobara kholne par Cloudflare PIN nahi poochega. App ka password aur code har baar poochha jayega. Log out karoge to agli baar PIN phir se aayegi. Shared PC par office team se bolo ki ye band kar de.
+
 ## 7. Agar app mein login nahi chal raha
 Office team ko batao aur fix aane tak wait karo.
 

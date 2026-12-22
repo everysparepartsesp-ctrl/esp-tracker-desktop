@@ -1,7 +1,7 @@
 {
   "name": "esp-tracker-desktop",
   "private": true,
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "ESP Tracker Windows wrapper (Tauri v2). Opens only ops.everyspareparts.com.",
   "scripts": {
     "tauri": "tauri"

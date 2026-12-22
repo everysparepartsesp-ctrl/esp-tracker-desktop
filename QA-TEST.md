@@ -42,6 +42,20 @@ Needs the web side (staging first, then production) that reads the header. Test 
 7. Uninstall the app (Settings -> Apps). Expected: the email file is gone. Update to a newer build instead: the file stays.
 8. IPC (reviewed in the diff, not clicked): `src-tauri/capabilities/default.json` has no `remote` entry and lists only `allow-save-device-email`; `withGlobalTauri` is false.
 
+## 2d. Kept Access session (0.2.2)
+
+Needs a Windows PC, a real PIN login and a way to look at files. Use a normal user, not an admin session.
+
+1. **First PIN:** start the app (email already saved), sign in with the PIN and the app password + code. Close the app completely (also from the tray/Task Manager).
+2. **Reopen within the session:** start again. **No PIN screen**; the app asks for password + code (the app sign-in is per launch). Repeat once more.
+3. **File:** `%APPDATA%\com.everyspareparts.esptracker\access-session.bin` exists, is binary, and contains no readable cookie text (open it in Notepad). No other cookie is stored anywhere in that folder.
+4. **Another Windows user:** sign in as a second Windows user on the same PC, copy the file into that user's matching folder, start the app: it must be unreadable, the file is deleted, and the PIN is asked.
+5. **Expiry:** edit nothing by hand. Ask the office team to end the Access session (revoke) or wait past its length: the PIN comes back, and a new login replaces the file. The restored cookie never lives longer than its original expiry.
+6. **Log out:** use the app's Log out. The file is gone at once. The Signed out page shows, then the window goes to the Access logout page (this replaces our page; expected). A GET of `/logout` (typing it) must do nothing; close and reopen: **the PIN is asked**. Log in again and check a new file appears.
+7. **Off switch:** create an empty `%ProgramData%\com.everyspareparts.esptracker\keep-session.off` (needs an administrator). Start the app: PIN asked, and no `access-session.bin` is created or it is deleted. Remove the file again to turn it back on.
+8. **Uninstall:** uninstall; the file is gone. Update (not uninstall) keeps it.
+9. **Report:** whether the real `CF_Authorization` cookie was accepted (HttpOnly or not does not matter), and whether Log out left the Signed out page or went on to Cloudflare's page.
+
 ## 3. Create a quote (made-up data)
 1. New quote: client "Sample Trading LLC", project code P1, assign to the test user, customer ref "TEST-REF-1".
 2. Expected: quote number is issued, shows in the list, status Draft. Sign-out/in keeps it.
