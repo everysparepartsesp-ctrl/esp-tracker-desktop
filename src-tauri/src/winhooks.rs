@@ -6,6 +6,7 @@
 //! A hook that cannot be attached is logged and skipped; the header hook fails closed (no header).
 
 use std::sync::{Arc, Mutex};
+use tauri::Manager;
 use std::time::Instant;
 
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -28,8 +29,9 @@ fn menu_item_allowed(name: &str) -> bool {
 }
 
 pub fn attach(win: &tauri::WebviewWindow, on_change: Arc<dyn Fn() + Send + Sync>) {
+    let app = win.app_handle().clone();
     let r = win.with_webview(move |wv| unsafe {
-        if let Err(e) = install(&wv.controller(), on_change) {
+        if let Err(e) = install(&wv.controller(), on_change, app) {
             eprintln!("webview hooks failed: {e}");
         }
     });
@@ -41,10 +43,17 @@ pub fn attach(win: &tauri::WebviewWindow, on_change: Arc<dyn Fn() + Send + Sync>
 unsafe fn install(
     controller: &ICoreWebView2Controller,
     on_change: Arc<dyn Fn() + Send + Sync>,
+    app: tauri::AppHandle,
 ) -> windows::core::Result<()> {
     unsafe {
         let core = controller.CoreWebView2()?;
         let mut token = 0i64;
+
+        // 0. Access session cookie keep (restore before the first navigation). A failure only
+        //    means the PIN is asked again.
+        if crate::winsession::install(&core, &app).is_err() {
+            eprintln!("session keep unavailable");
+        }
 
         // 1. Device-email header: exact /login URL, documents only, then re-checked in the handler.
         //    Needs the request-source-kinds filter; without it no header is sent (fail closed).

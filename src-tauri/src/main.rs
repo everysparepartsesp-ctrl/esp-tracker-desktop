@@ -5,6 +5,9 @@
 mod device;
 #[cfg(windows)]
 mod winhooks;
+#[cfg(windows)]
+mod winsession;
+mod session;
 
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};

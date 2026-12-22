@@ -1,6 +1,6 @@
 [package]
 name = "esp-tracker-desktop"
-version = "0.2.1"
+version = "0.2.2"
 description = "ESP Tracker Windows wrapper"
 edition = "2021"
 rust-version = "1.77"
@@ -20,7 +20,7 @@ serde_json = "1"
 # Windows only: native WebView2 hooks (versions match the ones Tauri/wry already use).
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_UI_Input_KeyboardAndMouse"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_UI_Input_KeyboardAndMouse"] }
 
 [profile.release]
 codegen-units = 1
