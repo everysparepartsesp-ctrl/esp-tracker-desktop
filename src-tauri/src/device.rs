@@ -90,6 +90,17 @@ pub fn is_login_get(method: &str, uri: &str) -> bool {
         && u.path() == "/login"
 }
 
+/// A redirected navigation to /login that has no device header yet must be replayed once as a
+/// GET that carries it. Only the exact app-host /login qualifies; nothing else is ever replayed.
+pub fn needs_login_replay(is_redirected: bool, uri: &str, has_header: bool) -> bool {
+    is_redirected && !has_header && is_login_get("GET", uri)
+}
+
+/// Loop guard: at most one replay in any 5 seconds.
+pub fn replay_allowed(last: Option<std::time::Instant>, now: std::time::Instant) -> bool {
+    last.map_or(true, |t| now.saturating_duration_since(t) >= std::time::Duration::from_secs(5))
+}
+
 /// Called by the first-run page only. Validated here; the answer never contains the address.
 #[tauri::command]
 pub fn save_device_email(app: AppHandle, webview: Webview, email: String) -> Result<(), String> {
@@ -125,6 +136,32 @@ mod tests {
         }
         assert!(!valid_email(&format!("{}@x.com", "a".repeat(65))));
         assert!(!valid_email(&format!("a@{}.com", "b".repeat(250))));
+    }
+
+    #[test]
+    fn redirect_to_login_is_replayed_once() {
+        let login = "https://ops.everyspareparts.com/login";
+        // The fresh-start chain ends in a redirect to /login with no header: replay it.
+        assert!(needs_login_replay(true, login, false));
+        // Not a redirect (the header hook already handles it), or the header is already there.
+        assert!(!needs_login_replay(false, login, false));
+        assert!(!needs_login_replay(true, login, true));
+        // Never the Access host, another path, another scheme or port, or the plain site root.
+        for other in [
+            "https://access.example.com/login",
+            "https://ops.everyspareparts.com/",
+            "https://ops.everyspareparts.com/login/x",
+            "http://ops.everyspareparts.com/login",
+            "https://ops.everyspareparts.com:8443/login",
+        ] {
+            assert!(!needs_login_replay(true, other, false), "{other}");
+        }
+        // Loop guard.
+        let t0 = std::time::Instant::now();
+        assert!(replay_allowed(None, t0));
+        assert!(!replay_allowed(Some(t0), t0));
+        assert!(!replay_allowed(Some(t0), t0 + std::time::Duration::from_secs(4)));
+        assert!(replay_allowed(Some(t0), t0 + std::time::Duration::from_secs(5)));
     }
 
     #[test]
