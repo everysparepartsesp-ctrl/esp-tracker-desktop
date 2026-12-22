@@ -22,6 +22,9 @@ const APP_HOST: &str = "ops.everyspareparts.com";
 // Cloudflare Access team host, taken from the login redirect of the live site.
 const ACCESS_HOST: &str = "little-violet-db8b.cloudflareaccess.com";
 const APP_URL: &str = "https://ops.everyspareparts.com/";
+// The window opens the sign-in page directly, so that after the Access step the user lands on a
+// direct document load of /login (the only place the device header is sent).
+const START_URL: &str = "https://ops.everyspareparts.com/login";
 const TITLE: &str = "ESP Tracker - Every Spare Parts";
 const SPLASH_MS: u64 = 2500;
 
@@ -186,7 +189,7 @@ pub(crate) fn after_email_saved(app: &AppHandle) {
     std::thread::spawn(move || {
         if let Some(w) = app.get_webview_window("main") {
             if online() {
-                if let Ok(u) = Url::parse(APP_URL) {
+                if let Ok(u) = Url::parse(START_URL) {
                     if w.navigate(u).is_ok() {
                         OPENED.store(true, Ordering::Relaxed);
                     }
@@ -378,7 +381,7 @@ fn main() {
                     let on_retry = is_on_offline_page(&w);
                     if !OPENED.load(Ordering::Relaxed) {
                         if online() {
-                            if let Ok(u) = Url::parse(APP_URL) {
+                            if let Ok(u) = Url::parse(START_URL) {
                                 if w.navigate(u).is_ok() {
                                     OPENED.store(true, Ordering::Relaxed);
                                 }
@@ -387,7 +390,7 @@ fn main() {
                             go_offline(&w);
                         }
                     } else if on_retry && online() {
-                        if let Ok(u) = Url::parse(APP_URL) {
+                        if let Ok(u) = Url::parse(START_URL) {
                             let _ = w.navigate(u);
                         }
                     }
@@ -418,6 +421,14 @@ mod tests {
         assert_eq!(other.as_str(), "tauri://localhost/offline.html");
         assert!(is_local_page(&other) && is_allowed(&other));
         assert_eq!(other.path(), "/offline.html");
+    }
+
+    #[test]
+    fn start_url_is_the_login_page() {
+        let u = Url::parse(START_URL).unwrap();
+        assert!(is_allowed(&u));
+        assert!(device::is_login_get("GET", START_URL));
+        assert!(START_URL.starts_with(APP_URL));
     }
 
     #[test]

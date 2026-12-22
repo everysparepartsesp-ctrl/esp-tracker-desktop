@@ -31,14 +31,14 @@ Run **section 2 first**, and do the **email PIN login first**. Google sign-in is
 2. In the app, click a link to `http://example.com` (if one can be made). Expected: nothing loads in the app; at most the default browser opens `https` links.
 3. Expected: nothing listens on a debugging port (QA lead may run `netstat -ano | findstr 9222`: no result).
 
-## 2c. Device email (0.2.0)
+## 2c. Device email (0.2.0, redirect fix 0.2.1)
 Needs the web side (staging first, then production) that reads the header. Test with a made-up address.
 1. **First run (new install) and first launch after an update from 0.1.x:** start the app. Expected: splash, then the page "Your work email". The site is **not** opened and the Access screen does not appear before the address is saved. PASS/FAIL.
 2. Type `not an email`, press Save. Expected: a short error, nothing saved, still on this page. Also try `a@b`, an address with a space, and a very long one. All rejected.
 3. Type a valid address, press Save. Expected: the site opens (login screen). Close and start the app again: the email page does **not** show again.
 4. Press **Ctrl+Shift+E** on the first-run page before anything is saved: nothing changes (no Cancel button appears). Then, after saving, press **Ctrl+Shift+E** on the site. Expected: the email page opens with a Cancel button. Cancel returns to the site. Save a different address returns to the site. Ctrl+P, Ctrl+C and Ctrl+V still work as before.
 5. File check: `%APPDATA%\com.everyspareparts.esptracker\device-email.txt` exists, contains only the address, and is **not** under `%LOCALAPPDATA%\com.everyspareparts.esptracker\run-*`. After closing the app the `run-*` folder is gone and the email file is still there.
-6. **Header, checked on the server side (Dev-C or MD, staging log):** the header `X-ESP-Device-Email` is present on the document load `GET /login` (including when reached by a redirect from the Access screen) and **absent** on: the Access host, `POST /login`, any other path, images/scripts/XHR/fetch calls. Record what the log shows, in particular whether it arrives after the `/` -> `/login` redirect. If it does not, report it; do not widen the filter.
+6. **Header, checked on the server side (Dev-C or MD, staging log):** the header `X-ESP-Device-Email` is present on the document load `GET /login` (including when reached by a redirect from the Access screen) and **absent** on: the Access host, `POST /login`, any other path, images/scripts/XHR/fetch calls. **Fresh start (0.2.1, the app now opens `/login` directly):** close the app completely, start it again with an email saved and a signed-out site; the `/login` page must have the email pre-filled and locked, and the log must show the header exactly once on that load (no loop, no second request within 5 seconds). Repeat after Log out > Sign in again. If the header is missing or doubled, report it; do not widen the filter.
 7. Uninstall the app (Settings -> Apps). Expected: the email file is gone. Update to a newer build instead: the file stays.
 8. IPC (reviewed in the diff, not clicked): `src-tauri/capabilities/default.json` has no `remote` entry and lists only `allow-save-device-email`; `withGlobalTauri` is false.
 
