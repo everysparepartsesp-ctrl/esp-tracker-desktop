@@ -55,6 +55,12 @@ jobs:
       - name: Install tauri CLI
         run: npm ci --no-audit --no-fund
 
+      - name: Unit tests (cargo test --locked; a failing test fails the job)
+        working-directory: src-tauri
+        run: |
+          rustc -V
+          cargo test --locked
+
       - name: Tag version must match the three version fields (release tags only)
         if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v') }}
         env:
