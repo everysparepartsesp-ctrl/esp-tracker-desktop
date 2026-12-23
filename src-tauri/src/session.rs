@@ -7,9 +7,13 @@
 //! - Stored encrypted with DPAPI (current Windows user) in the user's app-data folder, in its own file.
 //!   Never logged, never echoed. A file that cannot be decrypted or parsed is deleted.
 //! - Never extended: it is restored only while it has not expired, with its original expiry.
-//! - Log out deletes it. A per-machine switch file turns the whole feature off (default on).
+//! - Log out keeps it (desktop decision: the PIN at most once per 24 h). The Signed out page clears the
+//!   WebView's cookies, so the kept cookie is put back for the app host only, with its original expiry.
+//!   The 24 h count from the PIN; nothing here ever extends them.
+//! - A cookie that Cloudflare refuses, or a bad or expired file, is deleted and revoked.
+//! - A per-machine switch file turns the whole feature off (default on).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -18,8 +22,6 @@ use tauri::{AppHandle, Manager, Url};
 pub const COOKIE_NAME: &str = "CF_Authorization";
 /// The app's own logout route (one constant): POST /logout answers 200 with the Signed out page.
 pub const LOGOUT_PATH: &str = "/logout";
-/// Cloudflare Access logout, on the app host.
-pub const ACCESS_LOGOUT_PATH: &str = "/cdn-cgi/access/logout";
 const FILE_NAME: &str = "access-session.bin";
 /// A machine-wide off switch: if this file exists in %ProgramData%\<identifier>\, nothing is kept.
 const OFF_SWITCH: &str = "keep-session.off";
@@ -128,10 +130,6 @@ pub fn is_logout_post(method: &str, uri: &str) -> bool {
     method.eq_ignore_ascii_case("POST") && is_logout_start(uri)
 }
 
-pub fn access_logout_url() -> String {
-    format!("https://{}{}", crate::APP_HOST, ACCESS_LOGOUT_PATH)
-}
-
 /// True for an https URL on exactly the app host.
 pub fn is_on_app_host(uri: &str) -> bool {
     Url::parse(uri)
@@ -152,66 +150,117 @@ fn off_switch_path(app: &AppHandle) -> Option<PathBuf> {
     std::env::var_os("ProgramData").map(|p| PathBuf::from(p).join(&app.config().identifier).join(OFF_SWITCH))
 }
 
+/// The feature is on unless the off-switch file exists.
+fn enabled_at(off_switch: Option<&Path>) -> bool {
+    !off_switch.map(|p| p.exists()).unwrap_or(false)
+}
+
 /// The feature is on unless an administrator created the off-switch file on this PC.
 pub fn enabled(app: &AppHandle) -> bool {
-    !off_switch_path(app).map(|p| p.exists()).unwrap_or(false)
+    enabled_at(off_switch_path(app).as_deref())
+}
+
+fn delete_at(file: &Path) {
+    let _ = std::fs::remove_file(file);
+    let _ = std::fs::remove_file(file.with_extension("tmp"));
 }
 
 fn delete_files(app: &AppHandle) {
     if let Some(p) = file_path(app) {
-        let _ = std::fs::remove_file(&p);
-        let _ = std::fs::remove_file(p.with_extension("tmp"));
+        delete_at(&p);
     }
 }
 
-/// How long the one logout slot may live.
-pub const SLOT_TTL_SECS: f64 = 30.0;
+/// How long after the logout POST the Signed out page may finish and still count.
+pub const LOGOUT_WINDOW_SECS: f64 = 30.0;
 
-/// One in-memory slot that carries the live cookie from the logout POST to the Access logout
-/// (the page's Clear-Site-Data wipes the cookie in between). Memory only: never written to a file,
-/// never logged. One value at most; it is dropped on use, after the TTL, or when the window closes.
-pub struct Slot(Option<(Kept, f64)>);
+/// True if `at` (seconds since the epoch, 0 = never set) is set and not older than `secs`.
+pub fn within(at: u64, now: f64, secs: f64) -> bool {
+    at != 0 && now >= at as f64 && now - at as f64 <= secs
+}
 
-impl Slot {
+/// What to put back after Log out: only the kept cookie (stored in memory), only while the feature is
+/// on and it has not expired. It carries its ORIGINAL expiry, so nothing is ever extended.
+fn reinject_candidate(stored: Option<&Kept>, enabled: bool, now: f64) -> Option<Kept> {
+    stored.filter(|k| enabled && usable(k, now)).cloned()
+}
+
+/// The kept cookie to put back after Log out (see `reinject_candidate`).
+pub fn kept_for_reinject(app: &AppHandle) -> Option<Kept> {
+    let stored = STORED.lock().ok().and_then(|g| g.clone());
+    reinject_candidate(stored.as_ref(), enabled(app), now())
+}
+
+/// What a finished top-level load was, for the restore check.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Seen {
+    App,
+    Access,
+    Other,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Outcome {
+    Accepted,
+    Refused,
+    Nothing,
+}
+
+/// After a restore, the first load that is on the app host means Cloudflare accepted the cookie; the
+/// first load on the Access (PIN) host means it was refused. Bundled pages and others are ignored.
+pub struct Watch(bool);
+
+impl Watch {
     pub const fn new() -> Self {
-        Slot(None)
+        Watch(false)
     }
-    /// Replaces whatever was there.
-    pub fn put(&mut self, k: Kept, now: f64) {
-        self.0 = Some((k, now));
+    pub fn arm(&mut self) {
+        self.0 = true;
     }
-    /// Always empties the slot. Returns the value only within the TTL and before its expiry.
-    pub fn take(&mut self, now: f64) -> Option<Kept> {
-        let (k, at) = self.0.take()?;
-        (now >= at && now - at <= SLOT_TTL_SECS && usable(&k, now)).then_some(k)
-    }
-    pub fn drop_it(&mut self) {
-        self.0 = None;
-    }
-    pub fn is_empty(&self) -> bool {
-        self.0.is_none()
-    }
-}
-
-static SLOT: Mutex<Slot> = Mutex::new(Slot::new());
-
-/// Logout POST: keep the live cookie for the Access logout (single slot).
-pub fn slot_put(k: Kept) {
-    if let Ok(mut g) = SLOT.lock() {
-        g.put(k, now());
-    }
-}
-/// Takes the value out (the slot is empty afterwards, whatever the result).
-pub fn slot_take() -> Option<Kept> {
-    SLOT.lock().ok().and_then(|mut g| g.take(now()))
-}
-pub fn slot_drop() {
-    if let Ok(mut g) = SLOT.lock() {
-        g.drop_it();
+    pub fn on_load(&mut self, seen: Seen) -> Outcome {
+        if !self.0 {
+            return Outcome::Nothing;
+        }
+        match seen {
+            Seen::App => {
+                self.0 = false;
+                Outcome::Accepted
+            }
+            Seen::Access => {
+                self.0 = false;
+                Outcome::Refused
+            }
+            Seen::Other => Outcome::Nothing,
+        }
     }
 }
 
-/// A value may be saved unless Log out revoked it or it is already what is stored.
+static WATCH: Mutex<Watch> = Mutex::new(Watch::new());
+
+pub fn watch_arm() {
+    if let Ok(mut w) = WATCH.lock() {
+        w.arm();
+    }
+}
+pub fn watch_on_load(seen: Seen) -> Outcome {
+    WATCH.lock().map(|mut w| w.on_load(seen)).unwrap_or(Outcome::Nothing)
+}
+
+pub fn classify(uri: &str) -> Seen {
+    if is_on_app_host(uri) {
+        return Seen::App;
+    }
+    let on_access = Url::parse(uri)
+        .map(|u| u.scheme() == "https" && u.host_str().map(|h| h.eq_ignore_ascii_case(crate::ACCESS_HOST)).unwrap_or(false))
+        .unwrap_or(false);
+    if on_access {
+        Seen::Access
+    } else {
+        Seen::Other
+    }
+}
+
+/// A value may be saved unless it was revoked (a refused copy) or it is already what is stored.
 fn may_save(revoked: Option<&str>, stored: Option<&Kept>, k: &Kept) -> bool {
     revoked != Some(k.value.as_str()) && stored != Some(k)
 }
@@ -227,75 +276,93 @@ pub fn forget(app: &AppHandle) {
     }
 }
 
-/// Log out: this value (the live cookie) is never saved again; also drops anything saved meanwhile.
-pub fn revoke(app: &AppHandle, value: &str) {
-    if let Ok(mut r) = REVOKED.lock() {
-        *r = Some(value.to_string());
+type Crypt = fn(&[u8]) -> Option<Vec<u8>>;
+
+/// Restore step on a given file: the cookie, if the feature is on, the file decrypts and parses, and
+/// it has not expired. Anything else deletes the file and returns None. (Testable: no app handle.)
+fn load_at(file: &Path, enabled: bool, now: f64, unprotect: Crypt) -> Option<Kept> {
+    if !enabled {
+        delete_at(file);
+        return None;
     }
-    delete_files(app);
-    if let Ok(mut g) = STORED.lock() {
-        *g = None;
+    let Ok(blob) = std::fs::read(file) else {
+        return None; // no file: nothing to do
+    };
+    let kept = unprotect(&blob).and_then(|plain| decode(&plain)).filter(|k| usable(k, now));
+    if kept.is_none() {
+        delete_at(file);
     }
+    kept
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Saved {
+    Written,
+    Skipped,
+    Failed,
+}
+
+/// Save step on a given file. Off: deletes the file, writes nothing. Revoked or unchanged: skipped.
+fn save_at(
+    file: &Path,
+    enabled: bool,
+    revoked: Option<&str>,
+    stored: Option<&Kept>,
+    k: &Kept,
+    protect: Crypt,
+) -> Saved {
+    if !enabled {
+        delete_at(file);
+        return Saved::Skipped;
+    }
+    if !may_save(revoked, stored, k) {
+        return Saved::Skipped;
+    }
+    let Some(blob) = protect(&encode(k)) else {
+        return Saved::Failed;
+    };
+    if let Some(dir) = file.parent() {
+        if std::fs::create_dir_all(dir).is_err() {
+            return Saved::Failed;
+        }
+    }
+    let tmp = file.with_extension("tmp");
+    if std::fs::write(&tmp, &blob).and_then(|_| std::fs::rename(&tmp, file)).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return Saved::Failed;
+    }
+    Saved::Written
 }
 
 /// At start-up: the stored cookie, if the feature is on, the file decrypts and parses, and it has not
 /// expired. Anything else deletes the file and returns None.
 pub fn load_valid(app: &AppHandle) -> Option<Kept> {
-    if !enabled(app) {
-        delete_files(app);
-        return None;
-    }
     let path = file_path(app)?;
-    let Ok(blob) = std::fs::read(&path) else {
-        return None; // no file: nothing to do
-    };
-    let kept = unprotect(&blob).and_then(|plain| decode(&plain)).filter(|k| usable(k, now()));
-    match kept {
-        Some(k) => {
-            if let Ok(mut g) = STORED.lock() {
-                *g = Some(k.clone());
-            }
-            Some(k)
-        }
-        None => {
-            delete_files(app);
-            None
-        }
+    let kept = load_at(&path, enabled(app), now(), unprotect)?;
+    if let Ok(mut g) = STORED.lock() {
+        *g = Some(kept.clone());
     }
+    Some(kept)
 }
 
-/// Save a cookie seen in the live profile. No-op when off, unchanged, or revoked by Log out.
+/// Save a cookie seen in the live profile. No-op when off, unchanged, or revoked.
 pub fn remember(app: &AppHandle, k: &Kept) {
-    if !enabled(app) {
-        delete_files(app);
-        return;
-    }
-    let revoked = REVOKED.lock().ok().and_then(|g| g.clone());
-    let allowed = STORED.lock().ok().map(|g| may_save(revoked.as_deref(), g.as_ref(), k)).unwrap_or(false);
-    if !allowed {
-        return;
-    }
-    let Some(blob) = protect(&encode(k)) else {
-        eprintln!("session not kept");
-        return;
-    };
     let Some(path) = file_path(app) else {
         return;
     };
-    if let Some(dir) = path.parent() {
-        if std::fs::create_dir_all(dir).is_err() {
-            eprintln!("session not kept");
-            return;
-        }
-    }
-    let tmp = path.with_extension("tmp");
-    if std::fs::write(&tmp, &blob).and_then(|_| std::fs::rename(&tmp, &path)).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-        eprintln!("session not kept");
+    let revoked = REVOKED.lock().ok().and_then(|g| g.clone());
+    let Ok(stored) = STORED.lock().map(|g| g.clone()) else {
         return;
-    }
-    if let Ok(mut g) = STORED.lock() {
-        *g = Some(k.clone());
+    };
+    match save_at(&path, enabled(app), revoked.as_deref(), stored.as_ref(), k, protect) {
+        Saved::Written => {
+            if let Ok(mut g) = STORED.lock() {
+                *g = Some(k.clone());
+            }
+            eprintln!("session saved");
+        }
+        Saved::Failed => eprintln!("session not kept"),
+        Saved::Skipped => {}
     }
 }
 
@@ -450,42 +517,12 @@ mod tests {
     }
 
     #[test]
-    fn logout_slot_is_single_use_and_expires() {
-        let k = ok("CF_Authorization", HOST).unwrap(); // expires NOW + 3600
-        // use: first take returns it, the second finds nothing
-        let mut s = Slot::new();
-        s.put(k.clone(), NOW);
-        assert!(s.take(NOW + 1.0).is_some());
-        assert!(s.is_empty() && s.take(NOW + 1.0).is_none());
-        // TTL: still there at 30 s, gone after; an expired take also empties it
-        s.put(k.clone(), NOW);
-        assert!(s.take(NOW + SLOT_TTL_SECS).is_some());
-        s.put(k.clone(), NOW);
-        assert!(s.take(NOW + SLOT_TTL_SECS + 0.5).is_none());
-        assert!(s.is_empty());
-        // the cookie itself expired: never handed back
-        s.put(k.clone(), NOW + 3500.0);
-        assert!(s.take(NOW + 3601.0).is_none());
-        // one slot: a new value replaces the old one
-        let mut k2 = k.clone();
-        k2.value = "other.value".to_string();
-        s.put(k.clone(), NOW);
-        s.put(k2.clone(), NOW);
-        assert!(s.take(NOW + 1.0).map(|x| x.value == "other.value").unwrap_or(false));
-        // window close
-        s.put(k, NOW);
-        s.drop_it();
-        assert!(s.is_empty() && s.take(NOW + 1.0).is_none());
-    }
-
-    #[test]
-    fn a_revoked_value_is_never_saved_after_logout() {
+    fn a_revoked_value_is_never_saved() {
         let k = ok("CF_Authorization", HOST).unwrap();
         // normal: not revoked, not stored -> saved (so access-session.bin may be created)
         assert!(may_save(None, None, &k));
-        // after Log out the live value is revoked: refused, even when nothing is stored
+        // a refused copy is revoked: never saved again, even when nothing is stored
         assert!(!may_save(Some(k.value.as_str()), None, &k));
-        // the cookie put back for the Access logout is that same value: still refused
         assert!(!may_save(Some(k.value.as_str()), Some(&k), &k));
         // a new PIN login gives a new value: saved again
         let mut fresh = k.clone();
@@ -493,6 +530,179 @@ mod tests {
         assert!(may_save(Some(k.value.as_str()), None, &fresh));
         // unchanged value is not rewritten
         assert!(!may_save(None, Some(&k), &k));
+    }
+
+    // ---- restore path: save, reopen, restore (fake reversible "encryption", real files) ----------
+
+    fn fake_protect(plain: &[u8]) -> Option<Vec<u8>> {
+        let mut v = b"FAKE".to_vec();
+        v.extend(plain.iter().map(|b| b ^ 0x5a));
+        Some(v)
+    }
+    fn fake_unprotect(blob: &[u8]) -> Option<Vec<u8>> {
+        blob.strip_prefix(b"FAKE").map(|r| r.iter().map(|b| b ^ 0x5a).collect())
+    }
+    fn failing_protect(_: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// A fresh folder per test, removed at the end.
+    struct Dir(PathBuf);
+    impl Dir {
+        fn new(name: &str) -> Dir {
+            let t = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+            let d = std::env::temp_dir().join(format!("esp-session-test-{}-{name}-{t}", std::process::id()));
+            std::fs::create_dir_all(&d).unwrap();
+            Dir(d)
+        }
+        fn file(&self) -> PathBuf {
+            self.0.join("sub").join(FILE_NAME)
+        }
+    }
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn save_then_reopen_restores_the_same_cookie_with_its_original_expiry() {
+        let d = Dir::new("roundtrip");
+        let k = ok("CF_Authorization", HOST).unwrap();
+        assert!(save_at(&d.file(), true, None, None, &k, fake_protect) == Saved::Written);
+        // the file is not readable text
+        let raw = std::fs::read(d.file()).unwrap();
+        assert!(!String::from_utf8_lossy(&raw).contains(&k.value));
+        // "reopen": a fresh load, any time before the expiry
+        let back = load_at(&d.file(), true, NOW + 60.0, fake_unprotect).expect("restored");
+        assert!(back == k);
+        assert!(back.expires == k.expires);
+        // the file is kept for the next launch too
+        assert!(d.file().exists());
+        // an unchanged cookie is not rewritten
+        assert!(save_at(&d.file(), true, None, Some(&k), &k, fake_protect) == Saved::Skipped);
+    }
+
+    #[test]
+    fn expired_garbage_or_foreign_files_are_not_restored_and_are_removed() {
+        let d = Dir::new("bad");
+        let k = ok("CF_Authorization", HOST).unwrap();
+        // expired
+        assert!(save_at(&d.file(), true, None, None, &k, fake_protect) == Saved::Written);
+        assert!(load_at(&d.file(), true, NOW + 3600.0, fake_unprotect).is_none());
+        assert!(!d.file().exists());
+        // not decryptable (another user, or damaged)
+        std::fs::create_dir_all(d.file().parent().unwrap()).unwrap();
+        std::fs::write(d.file(), b"not encrypted at all").unwrap();
+        assert!(load_at(&d.file(), true, NOW, fake_unprotect).is_none());
+        assert!(!d.file().exists());
+        // decrypts but is not a valid payload
+        std::fs::write(d.file(), fake_protect(b"v1\nbad value\n1\n1\n1").unwrap()).unwrap();
+        assert!(load_at(&d.file(), true, NOW, fake_unprotect).is_none());
+        assert!(!d.file().exists());
+        // no file at all: nothing to restore, nothing created
+        assert!(load_at(&d.file(), true, NOW, fake_unprotect).is_none());
+        assert!(!d.file().exists());
+    }
+
+    #[test]
+    fn a_refused_old_copy_is_removed_and_its_value_is_never_saved_again() {
+        let d = Dir::new("refused");
+        let old = ok("CF_Authorization", HOST).unwrap();
+        assert!(save_at(&d.file(), true, None, None, &old, fake_protect) == Saved::Written);
+        // start: the old copy is restored (and would be injected) ...
+        assert!(load_at(&d.file(), true, NOW, fake_unprotect).is_some());
+        // ... Cloudflare shows the PIN page: refused. The file goes, the value is revoked.
+        delete_at(&d.file());
+        assert!(!d.file().exists());
+        assert!(save_at(&d.file(), true, Some(old.value.as_str()), None, &old, fake_protect) == Saved::Skipped);
+        assert!(!d.file().exists()); // not created again
+        // the new PIN sign-in gives a new value: saved, and restored on the next launch
+        let mut fresh = old.clone();
+        fresh.value = "fresh.after.pin".to_string();
+        fresh.expires = NOW + 7200.0;
+        assert!(save_at(&d.file(), true, Some(old.value.as_str()), None, &fresh, fake_protect) == Saved::Written);
+        let back = load_at(&d.file(), true, NOW + 60.0, fake_unprotect).unwrap();
+        assert!(back == fresh);
+    }
+
+    #[test]
+    fn the_off_switch_stops_both_save_and_restore() {
+        let d = Dir::new("off");
+        let k = ok("CF_Authorization", HOST).unwrap();
+        // the switch file itself
+        let off = d.0.join("keep-session.off");
+        assert!(enabled_at(Some(&off)));
+        assert!(enabled_at(None));
+        std::fs::write(&off, b"").unwrap();
+        assert!(!enabled_at(Some(&off)));
+        // save: nothing is written
+        assert!(save_at(&d.file(), false, None, None, &k, fake_protect) == Saved::Skipped);
+        assert!(!d.file().exists());
+        // restore: nothing is restored, and a file left from before is deleted
+        assert!(save_at(&d.file(), true, None, None, &k, fake_protect) == Saved::Written);
+        assert!(load_at(&d.file(), false, NOW, fake_unprotect).is_none());
+        assert!(!d.file().exists());
+    }
+
+    #[test]
+    fn a_failed_encryption_writes_nothing() {
+        let d = Dir::new("nocrypt");
+        let k = ok("CF_Authorization", HOST).unwrap();
+        assert!(save_at(&d.file(), true, None, None, &k, failing_protect) == Saved::Failed);
+        assert!(!d.file().exists()); // never a clear-text fallback
+    }
+
+    #[test]
+    fn a_refused_restore_is_noticed_once() {
+        let mut w = Watch::new();
+        // not armed (nothing restored): never anything to do
+        assert!(w.on_load(Seen::Access) == Outcome::Nothing);
+        // restored: the bundled splash and other pages do not decide
+        w.arm();
+        assert!(w.on_load(Seen::Other) == Outcome::Nothing);
+        // the PIN host first: refused, and only once
+        assert!(w.on_load(Seen::Access) == Outcome::Refused);
+        assert!(w.on_load(Seen::Access) == Outcome::Nothing);
+        // the app host first: accepted, and a later PIN page (for example Log out) is not "refused"
+        w.arm();
+        assert!(w.on_load(Seen::App) == Outcome::Accepted);
+        assert!(w.on_load(Seen::Access) == Outcome::Nothing);
+    }
+
+    #[test]
+    fn pages_are_classified_by_exact_host() {
+        assert!(classify("https://ops.everyspareparts.com/login") == Seen::App);
+        assert!(classify(&format!("https://{}/cdn-cgi/access/login/x", crate::ACCESS_HOST)) == Seen::Access);
+        assert!(classify(&format!("http://{}/", crate::ACCESS_HOST)) == Seen::Other);
+        assert!(classify("http://tauri.localhost/splash.html") == Seen::Other);
+        assert!(classify("https://ops.everyspareparts.com.evil.test/") == Seen::Other);
+    }
+
+    #[test]
+    fn log_out_puts_back_only_the_kept_cookie_with_its_original_expiry() {
+        let k = ok("CF_Authorization", HOST).unwrap(); // expires NOW + 3600
+        // kept and still valid: put back, and it is the same cookie (same expiry, nothing extended)
+        let back = reinject_candidate(Some(&k), true, NOW + 100.0).unwrap();
+        assert!(back == k && back.expires == k.expires);
+        // after its expiry (24 h from the PIN in production): nothing is put back, so the PIN is asked
+        assert!(reinject_candidate(Some(&k), true, NOW + 3600.0).is_none());
+        assert!(reinject_candidate(Some(&k), true, NOW + 90_000.0).is_none());
+        // off switch: nothing is put back
+        assert!(reinject_candidate(Some(&k), false, NOW + 100.0).is_none());
+        // nothing kept (refused and forgotten, never saved): nothing is put back
+        assert!(reinject_candidate(None, true, NOW + 100.0).is_none());
+    }
+
+    #[test]
+    fn the_logout_window_is_thirty_seconds() {
+        let t = 1_000_000u64;
+        let n = t as f64;
+        assert!(!within(0, n, LOGOUT_WINDOW_SECS)); // no logout pending
+        assert!(within(t, n, LOGOUT_WINDOW_SECS));
+        assert!(within(t, n + 30.0, LOGOUT_WINDOW_SECS));
+        assert!(!within(t, n + 30.5, LOGOUT_WINDOW_SECS));
+        assert!(!within(t, n - 5.0, LOGOUT_WINDOW_SECS)); // clock went back: not trusted
     }
 
     #[test]
@@ -507,8 +717,7 @@ mod tests {
         assert!(!is_logout_post("GET", "https://ops.everyspareparts.com/logout"));
         assert!(!is_logout_post("POST", "https://ops.everyspareparts.com/login"));
         assert!(!is_logout_post("POST", "https://access.example.com/logout"));
-        assert_eq!(access_logout_url(), "https://ops.everyspareparts.com/cdn-cgi/access/logout");
-        assert!(is_on_app_host(&access_logout_url()));
+        assert!(is_on_app_host("https://ops.everyspareparts.com/logout"));
         assert!(!is_on_app_host("https://access.example.com/x"));
     }
 }
