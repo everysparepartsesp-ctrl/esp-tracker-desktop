@@ -3,8 +3,11 @@
 //!   for the app host only, with its original expiry.
 //! - After each top-level load on the app host: look at the app host's cookies, and save only the
 //!   allowlisted one (or forget the stored one when it is gone).
-//! - When the app's logout (a document POST to /logout) is sent: delete the stored cookie at once and, once the
-//!   logout has completed, end the Access session (/cdn-cgi/access/logout on the app host).
+//! - Log out (a document POST to /logout) ends the app session on the server and its Signed out page
+//!   clears the WebView's cookies (Clear-Site-Data). When that page has loaded, only the kept
+//!   CF_Authorization is put back (app host only, original expiry, never extended), so "Sign in
+//!   again" does not ask for the PIN. The Access session itself is not logged out, and no
+//!   Cloudflare page is ever opened.
 //! Nothing here is logged except fixed, generic messages (never a cookie name, value or address).
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,7 +24,6 @@ use crate::session::{self, Kept};
 
 /// When Log out started (seconds since the epoch), 0 = not pending. Valid for 30 seconds.
 static LOGOUT_AT: AtomicU64 = AtomicU64::new(0);
-const LOGOUT_WINDOW_SECS: f64 = 30.0;
 
 unsafe fn pw(f: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>) -> windows::core::Result<String> {
     let mut p = PWSTR::null();
@@ -42,37 +44,6 @@ unsafe fn inject(cm: &ICoreWebView2CookieManager, k: &Kept) -> windows::core::Re
         c.SetIsSecure(true)?;
         c.SetSameSite(COREWEBVIEW2_COOKIE_SAME_SITE_KIND(k.same_site))?;
         cm.AddOrUpdateCookie(&c)
-    }
-}
-
-/// End the Access session. The Signed out page's Clear-Site-Data has already removed the cookie, and
-/// Cloudflare needs it to revoke the session, so put back the value kept at the logout POST (app
-/// host only, original expiry, from the one memory slot), then go to the Access logout on the app
-/// host. If anything about the cookie fails, still go to the Access logout.
-unsafe fn finish_logout(w: &ICoreWebView2) {
-    unsafe {
-        let url = HSTRING::from(session::access_logout_url());
-        let kept = session::slot_take(); // the slot is empty from here on
-        let prepared = (|| -> windows::core::Result<()> {
-            let Some(k) = kept else {
-                return Err(windows::core::Error::empty());
-            };
-            let cm = w.cast::<ICoreWebView2_2>()?.CookieManager()?;
-            inject(&cm, &k)?;
-            // GetCookies completes after the cookie above is in place; navigate from there.
-            let w2 = w.clone();
-            let url2 = url.clone();
-            cm.GetCookies(
-                &HSTRING::from(format!("https://{}/", crate::APP_HOST)),
-                &GetCookiesCompletedHandler::create(Box::new(move |_, _| {
-                    let _ = w2.Navigate(&url2);
-                    Ok(())
-                })),
-            )
-        })();
-        if prepared.is_err() {
-            let _ = w.Navigate(&url);
-        }
     }
 }
 
@@ -137,11 +108,8 @@ pub unsafe fn install(core: &ICoreWebView2, app: &AppHandle) -> windows::core::R
         let mut token = 0i64;
 
         // 2. Log out is a document POST to /logout (a GET never logs out). Its own request filter,
-        //    separate from the /login header filter, which ignores it. Forget the stored cookie
-        //    right away; the Access logout follows once the Signed out page has loaded.
+        //    separate from the /login header filter, which ignores it.
         {
-            let app = app.clone();
-            let cm = cm.clone();
             core.AddWebResourceRequestedFilter(
                 &HSTRING::from(format!("https://{}/logout", crate::APP_HOST)),
                 COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
@@ -157,21 +125,8 @@ pub unsafe fn install(core: &ICoreWebView2, app: &AppHandle) -> windows::core::R
                     let method = pw(|p| req.Method(p))?;
                     let uri = pw(|p| req.Uri(p))?;
                     if ctx == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT && session::is_logout_post(&method, &uri) {
-                        LOGOUT_AT.store(session::now() as u64, Ordering::Relaxed);
-                        session::forget(&app);
-                        // Also block the LIVE value, so a late cookie callback cannot save it again.
-                        let app = app.clone();
-                        cm.GetCookies(
-                            &HSTRING::from(format!("https://{}/", crate::APP_HOST)),
-                            &GetCookiesCompletedHandler::create(Box::new(move |hr, list| {
-                                hr?;
-                                if let Some(k) = find_kept(list)? {
-                                    session::revoke(&app, &k.value);
-                                    session::slot_put(k); // for the Access logout only
-                                }
-                                Ok(())
-                            })),
-                        )?;
+                        // Only note it. The kept cookie stays kept (stored copy and file untouched).
+                        LOGOUT_AT.store((session::now() as u64).max(1), Ordering::Relaxed);
                     }
                     Ok(())
                 })),
@@ -183,12 +138,19 @@ pub unsafe fn install(core: &ICoreWebView2, app: &AppHandle) -> windows::core::R
         {
             let app = app.clone();
             core.add_NavigationCompleted(
-                &NavigationCompletedEventHandler::create(Box::new(move |sender, _| {
+                &NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
                     let Some(sender) = sender else {
                         return Ok(());
                     };
                     let src = pw(|p| sender.Source(p))?;
-                    match session::watch_on_load(session::classify(&src)) {
+                    // Only a successful load counts as having reached a page; a failed one is "other".
+                    let mut ok = BOOL::default();
+                    if let Some(a) = args {
+                        let _ = a.IsSuccess(&mut ok);
+                    }
+                    let ok = ok.as_bool();
+                    let seen = if ok { session::classify(&src) } else { session::Seen::Other };
+                    match session::watch_on_load(seen) {
                         session::Outcome::Refused => {
                             // The restored cookie was refused (the PIN page came up): delete the file,
                             // never save that value again, and remove the stale copy from this
@@ -207,15 +169,25 @@ pub unsafe fn install(core: &ICoreWebView2, app: &AppHandle) -> windows::core::R
                         session::Outcome::Accepted => eprintln!("session accepted"),
                         session::Outcome::Nothing => {}
                     }
-                    if !session::is_on_app_host(&src) {
+                    if !ok || !session::is_on_app_host(&src) {
                         return Ok(());
                     }
                     let at = LOGOUT_AT.swap(0, Ordering::Relaxed);
-                    if at != 0 && session::now() - (at as f64) <= LOGOUT_WINDOW_SECS {
-                        finish_logout(&sender);
+                    if session::within(at, session::now(), session::LOGOUT_WINDOW_SECS) {
+                        // The Signed out page has loaded and its Clear-Site-Data removed the cookies:
+                        // put back only the kept one, with its original expiry. This page's cookies
+                        // are not looked at (the wiped state must not delete the kept file).
+                        if let Some(k) = session::kept_for_reinject(&app) {
+                            let put_back = sender
+                                .cast::<ICoreWebView2_2>()
+                                .and_then(|w| w.CookieManager())
+                                .and_then(|cm| inject(&cm, &k));
+                            if put_back.is_err() {
+                                eprintln!("session not restored");
+                            }
+                        }
                         return Ok(());
                     }
-                    session::slot_drop(); // nothing pending: no value may linger
                     let app = app.clone();
                     let cm = sender.cast::<ICoreWebView2_2>()?.CookieManager()?;
                     cm.GetCookies(

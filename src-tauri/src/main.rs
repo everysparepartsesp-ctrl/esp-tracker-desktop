@@ -404,13 +404,10 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("error while building ESP Tracker")
-        .run(|_app, event| match event {
-            RunEvent::Exit => {
-                session::slot_drop();
+        .run(|_app, event| {
+            if let RunEvent::Exit = event {
                 cleanup_run_dir();
             }
-            RunEvent::WindowEvent { event: tauri::WindowEvent::Destroyed, .. } => session::slot_drop(),
-            _ => {}
         });
 }
 

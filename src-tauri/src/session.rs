@@ -7,7 +7,11 @@
 //! - Stored encrypted with DPAPI (current Windows user) in the user's app-data folder, in its own file.
 //!   Never logged, never echoed. A file that cannot be decrypted or parsed is deleted.
 //! - Never extended: it is restored only while it has not expired, with its original expiry.
-//! - Log out deletes it. A per-machine switch file turns the whole feature off (default on).
+//! - Log out keeps it (desktop decision: the PIN at most once per 24 h). The Signed out page clears the
+//!   WebView's cookies, so the kept cookie is put back for the app host only, with its original expiry.
+//!   The 24 h count from the PIN; nothing here ever extends them.
+//! - A cookie that Cloudflare refuses, or a bad or expired file, is deleted and revoked.
+//! - A per-machine switch file turns the whole feature off (default on).
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -18,8 +22,6 @@ use tauri::{AppHandle, Manager, Url};
 pub const COOKIE_NAME: &str = "CF_Authorization";
 /// The app's own logout route (one constant): POST /logout answers 200 with the Signed out page.
 pub const LOGOUT_PATH: &str = "/logout";
-/// Cloudflare Access logout, on the app host.
-pub const ACCESS_LOGOUT_PATH: &str = "/cdn-cgi/access/logout";
 const FILE_NAME: &str = "access-session.bin";
 /// A machine-wide off switch: if this file exists in %ProgramData%\<identifier>\, nothing is kept.
 const OFF_SWITCH: &str = "keep-session.off";
@@ -128,10 +130,6 @@ pub fn is_logout_post(method: &str, uri: &str) -> bool {
     method.eq_ignore_ascii_case("POST") && is_logout_start(uri)
 }
 
-pub fn access_logout_url() -> String {
-    format!("https://{}{}", crate::APP_HOST, ACCESS_LOGOUT_PATH)
-}
-
 /// True for an https URL on exactly the app host.
 pub fn is_on_app_host(uri: &str) -> bool {
     Url::parse(uri)
@@ -173,51 +171,24 @@ fn delete_files(app: &AppHandle) {
     }
 }
 
-/// How long the one logout slot may live.
-pub const SLOT_TTL_SECS: f64 = 30.0;
+/// How long after the logout POST the Signed out page may finish and still count.
+pub const LOGOUT_WINDOW_SECS: f64 = 30.0;
 
-/// One in-memory slot that carries the live cookie from the logout POST to the Access logout
-/// (the page's Clear-Site-Data wipes the cookie in between). Memory only: never written to a file,
-/// never logged. One value at most; it is dropped on use, after the TTL, or when the window closes.
-pub struct Slot(Option<(Kept, f64)>);
-
-impl Slot {
-    pub const fn new() -> Self {
-        Slot(None)
-    }
-    /// Replaces whatever was there.
-    pub fn put(&mut self, k: Kept, now: f64) {
-        self.0 = Some((k, now));
-    }
-    /// Always empties the slot. Returns the value only within the TTL and before its expiry.
-    pub fn take(&mut self, now: f64) -> Option<Kept> {
-        let (k, at) = self.0.take()?;
-        (now >= at && now - at <= SLOT_TTL_SECS && usable(&k, now)).then_some(k)
-    }
-    pub fn drop_it(&mut self) {
-        self.0 = None;
-    }
-    pub fn is_empty(&self) -> bool {
-        self.0.is_none()
-    }
+/// True if `at` (seconds since the epoch, 0 = never set) is set and not older than `secs`.
+pub fn within(at: u64, now: f64, secs: f64) -> bool {
+    at != 0 && now >= at as f64 && now - at as f64 <= secs
 }
 
-static SLOT: Mutex<Slot> = Mutex::new(Slot::new());
+/// What to put back after Log out: only the kept cookie (stored in memory), only while the feature is
+/// on and it has not expired. It carries its ORIGINAL expiry, so nothing is ever extended.
+fn reinject_candidate(stored: Option<&Kept>, enabled: bool, now: f64) -> Option<Kept> {
+    stored.filter(|k| enabled && usable(k, now)).cloned()
+}
 
-/// Logout POST: keep the live cookie for the Access logout (single slot).
-pub fn slot_put(k: Kept) {
-    if let Ok(mut g) = SLOT.lock() {
-        g.put(k, now());
-    }
-}
-/// Takes the value out (the slot is empty afterwards, whatever the result).
-pub fn slot_take() -> Option<Kept> {
-    SLOT.lock().ok().and_then(|mut g| g.take(now()))
-}
-pub fn slot_drop() {
-    if let Ok(mut g) = SLOT.lock() {
-        g.drop_it();
-    }
+/// The kept cookie to put back after Log out (see `reinject_candidate`).
+pub fn kept_for_reinject(app: &AppHandle) -> Option<Kept> {
+    let stored = STORED.lock().ok().and_then(|g| g.clone());
+    reinject_candidate(stored.as_ref(), enabled(app), now())
 }
 
 /// What a finished top-level load was, for the restore check.
@@ -289,7 +260,7 @@ pub fn classify(uri: &str) -> Seen {
     }
 }
 
-/// A value may be saved unless Log out revoked it or it is already what is stored.
+/// A value may be saved unless it was revoked (a refused copy) or it is already what is stored.
 fn may_save(revoked: Option<&str>, stored: Option<&Kept>, k: &Kept) -> bool {
     revoked != Some(k.value.as_str()) && stored != Some(k)
 }
@@ -302,17 +273,6 @@ pub fn forget(app: &AppHandle) {
         if let Ok(mut r) = REVOKED.lock() {
             *r = Some(k.value);
         }
-    }
-}
-
-/// Log out: this value (the live cookie) is never saved again; also drops anything saved meanwhile.
-pub fn revoke(app: &AppHandle, value: &str) {
-    if let Ok(mut r) = REVOKED.lock() {
-        *r = Some(value.to_string());
-    }
-    delete_files(app);
-    if let Ok(mut g) = STORED.lock() {
-        *g = None;
     }
 }
 
@@ -385,7 +345,7 @@ pub fn load_valid(app: &AppHandle) -> Option<Kept> {
     Some(kept)
 }
 
-/// Save a cookie seen in the live profile. No-op when off, unchanged, or revoked by Log out.
+/// Save a cookie seen in the live profile. No-op when off, unchanged, or revoked.
 pub fn remember(app: &AppHandle, k: &Kept) {
     let Some(path) = file_path(app) else {
         return;
@@ -557,42 +517,12 @@ mod tests {
     }
 
     #[test]
-    fn logout_slot_is_single_use_and_expires() {
-        let k = ok("CF_Authorization", HOST).unwrap(); // expires NOW + 3600
-        // use: first take returns it, the second finds nothing
-        let mut s = Slot::new();
-        s.put(k.clone(), NOW);
-        assert!(s.take(NOW + 1.0).is_some());
-        assert!(s.is_empty() && s.take(NOW + 1.0).is_none());
-        // TTL: still there at 30 s, gone after; an expired take also empties it
-        s.put(k.clone(), NOW);
-        assert!(s.take(NOW + SLOT_TTL_SECS).is_some());
-        s.put(k.clone(), NOW);
-        assert!(s.take(NOW + SLOT_TTL_SECS + 0.5).is_none());
-        assert!(s.is_empty());
-        // the cookie itself expired: never handed back
-        s.put(k.clone(), NOW + 3500.0);
-        assert!(s.take(NOW + 3601.0).is_none());
-        // one slot: a new value replaces the old one
-        let mut k2 = k.clone();
-        k2.value = "other.value".to_string();
-        s.put(k.clone(), NOW);
-        s.put(k2.clone(), NOW);
-        assert!(s.take(NOW + 1.0).map(|x| x.value == "other.value").unwrap_or(false));
-        // window close
-        s.put(k, NOW);
-        s.drop_it();
-        assert!(s.is_empty() && s.take(NOW + 1.0).is_none());
-    }
-
-    #[test]
-    fn a_revoked_value_is_never_saved_after_logout() {
+    fn a_revoked_value_is_never_saved() {
         let k = ok("CF_Authorization", HOST).unwrap();
         // normal: not revoked, not stored -> saved (so access-session.bin may be created)
         assert!(may_save(None, None, &k));
-        // after Log out the live value is revoked: refused, even when nothing is stored
+        // a refused copy is revoked: never saved again, even when nothing is stored
         assert!(!may_save(Some(k.value.as_str()), None, &k));
-        // the cookie put back for the Access logout is that same value: still refused
         assert!(!may_save(Some(k.value.as_str()), Some(&k), &k));
         // a new PIN login gives a new value: saved again
         let mut fresh = k.clone();
@@ -750,6 +680,32 @@ mod tests {
     }
 
     #[test]
+    fn log_out_puts_back_only_the_kept_cookie_with_its_original_expiry() {
+        let k = ok("CF_Authorization", HOST).unwrap(); // expires NOW + 3600
+        // kept and still valid: put back, and it is the same cookie (same expiry, nothing extended)
+        let back = reinject_candidate(Some(&k), true, NOW + 100.0).unwrap();
+        assert!(back == k && back.expires == k.expires);
+        // after its expiry (24 h from the PIN in production): nothing is put back, so the PIN is asked
+        assert!(reinject_candidate(Some(&k), true, NOW + 3600.0).is_none());
+        assert!(reinject_candidate(Some(&k), true, NOW + 90_000.0).is_none());
+        // off switch: nothing is put back
+        assert!(reinject_candidate(Some(&k), false, NOW + 100.0).is_none());
+        // nothing kept (refused and forgotten, never saved): nothing is put back
+        assert!(reinject_candidate(None, true, NOW + 100.0).is_none());
+    }
+
+    #[test]
+    fn the_logout_window_is_thirty_seconds() {
+        let t = 1_000_000u64;
+        let n = t as f64;
+        assert!(!within(0, n, LOGOUT_WINDOW_SECS)); // no logout pending
+        assert!(within(t, n, LOGOUT_WINDOW_SECS));
+        assert!(within(t, n + 30.0, LOGOUT_WINDOW_SECS));
+        assert!(!within(t, n + 30.5, LOGOUT_WINDOW_SECS));
+        assert!(!within(t, n - 5.0, LOGOUT_WINDOW_SECS)); // clock went back: not trusted
+    }
+
+    #[test]
     fn logout_route_is_exact() {
         assert!(is_logout_start("https://ops.everyspareparts.com/logout"));
         assert!(!is_logout_start("https://ops.everyspareparts.com/logout/x"));
@@ -761,8 +717,7 @@ mod tests {
         assert!(!is_logout_post("GET", "https://ops.everyspareparts.com/logout"));
         assert!(!is_logout_post("POST", "https://ops.everyspareparts.com/login"));
         assert!(!is_logout_post("POST", "https://access.example.com/logout"));
-        assert_eq!(access_logout_url(), "https://ops.everyspareparts.com/cdn-cgi/access/logout");
-        assert!(is_on_app_host(&access_logout_url()));
+        assert!(is_on_app_host("https://ops.everyspareparts.com/logout"));
         assert!(!is_on_app_host("https://access.example.com/x"));
     }
 }
