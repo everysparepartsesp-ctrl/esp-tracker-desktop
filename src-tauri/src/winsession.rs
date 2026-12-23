@@ -45,6 +45,37 @@ unsafe fn inject(cm: &ICoreWebView2CookieManager, k: &Kept) -> windows::core::Re
     }
 }
 
+/// End the Access session. The Signed out page's Clear-Site-Data has already removed the cookie, and
+/// Cloudflare needs it to revoke the session, so put back the value kept at the logout POST (app
+/// host only, original expiry, from the one memory slot), then go to the Access logout on the app
+/// host. If anything about the cookie fails, still go to the Access logout.
+unsafe fn finish_logout(w: &ICoreWebView2) {
+    unsafe {
+        let url = HSTRING::from(session::access_logout_url());
+        let kept = session::slot_take(); // the slot is empty from here on
+        let prepared = (|| -> windows::core::Result<()> {
+            let Some(k) = kept else {
+                return Err(windows::core::Error::empty());
+            };
+            let cm = w.cast::<ICoreWebView2_2>()?.CookieManager()?;
+            inject(&cm, &k)?;
+            // GetCookies completes after the cookie above is in place; navigate from there.
+            let w2 = w.clone();
+            let url2 = url.clone();
+            cm.GetCookies(
+                &HSTRING::from(format!("https://{}/", crate::APP_HOST)),
+                &GetCookiesCompletedHandler::create(Box::new(move |_, _| {
+                    let _ = w2.Navigate(&url2);
+                    Ok(())
+                })),
+            )
+        })();
+        if prepared.is_err() {
+            let _ = w.Navigate(&url);
+        }
+    }
+}
+
 /// The allowlisted cookie in a GetCookies result, if any. Other cookies are never read past their name.
 unsafe fn find_kept(list: Option<ICoreWebView2CookieList>) -> windows::core::Result<Option<Kept>> {
     let Some(list) = list else {
@@ -133,6 +164,7 @@ pub unsafe fn install(core: &ICoreWebView2, app: &AppHandle) -> windows::core::R
                                 hr?;
                                 if let Some(k) = find_kept(list)? {
                                     session::revoke(&app, &k.value);
+                                    session::slot_put(k); // for the Access logout only
                                 }
                                 Ok(())
                             })),
@@ -158,9 +190,10 @@ pub unsafe fn install(core: &ICoreWebView2, app: &AppHandle) -> windows::core::R
                     }
                     let at = LOGOUT_AT.swap(0, Ordering::Relaxed);
                     if at != 0 && session::now() - (at as f64) <= LOGOUT_WINDOW_SECS {
-                        sender.Navigate(&HSTRING::from(session::access_logout_url()))?;
+                        finish_logout(&sender);
                         return Ok(());
                     }
+                    session::slot_drop(); // nothing pending: no value may linger
                     let app = app.clone();
                     let cm = sender.cast::<ICoreWebView2_2>()?.CookieManager()?;
                     cm.GetCookies(
