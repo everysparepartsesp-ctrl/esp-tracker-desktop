@@ -164,6 +164,58 @@ fn delete_files(app: &AppHandle) {
     }
 }
 
+/// How long the one logout slot may live.
+pub const SLOT_TTL_SECS: f64 = 30.0;
+
+/// One in-memory slot that carries the live cookie from the logout POST to the Access logout
+/// (the page's Clear-Site-Data wipes the cookie in between). Memory only: never written to a file,
+/// never logged. One value at most; it is dropped on use, after the TTL, or when the window closes.
+pub struct Slot(Option<(Kept, f64)>);
+
+impl Slot {
+    pub const fn new() -> Self {
+        Slot(None)
+    }
+    /// Replaces whatever was there.
+    pub fn put(&mut self, k: Kept, now: f64) {
+        self.0 = Some((k, now));
+    }
+    /// Always empties the slot. Returns the value only within the TTL and before its expiry.
+    pub fn take(&mut self, now: f64) -> Option<Kept> {
+        let (k, at) = self.0.take()?;
+        (now >= at && now - at <= SLOT_TTL_SECS && usable(&k, now)).then_some(k)
+    }
+    pub fn drop_it(&mut self) {
+        self.0 = None;
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+}
+
+static SLOT: Mutex<Slot> = Mutex::new(Slot::new());
+
+/// Logout POST: keep the live cookie for the Access logout (single slot).
+pub fn slot_put(k: Kept) {
+    if let Ok(mut g) = SLOT.lock() {
+        g.put(k, now());
+    }
+}
+/// Takes the value out (the slot is empty afterwards, whatever the result).
+pub fn slot_take() -> Option<Kept> {
+    SLOT.lock().ok().and_then(|mut g| g.take(now()))
+}
+pub fn slot_drop() {
+    if let Ok(mut g) = SLOT.lock() {
+        g.drop_it();
+    }
+}
+
+/// A value may be saved unless Log out revoked it or it is already what is stored.
+fn may_save(revoked: Option<&str>, stored: Option<&Kept>, k: &Kept) -> bool {
+    revoked != Some(k.value.as_str()) && stored != Some(k)
+}
+
 /// Forget everything: the file and the in-memory copy. The live value (if any) is never saved again.
 pub fn forget(app: &AppHandle) {
     delete_files(app);
@@ -218,10 +270,9 @@ pub fn remember(app: &AppHandle, k: &Kept) {
         delete_files(app);
         return;
     }
-    if REVOKED.lock().ok().and_then(|g| g.clone()).as_deref() == Some(k.value.as_str()) {
-        return;
-    }
-    if STORED.lock().ok().map(|g| g.as_ref() == Some(k)).unwrap_or(false) {
+    let revoked = REVOKED.lock().ok().and_then(|g| g.clone());
+    let allowed = STORED.lock().ok().map(|g| may_save(revoked.as_deref(), g.as_ref(), k)).unwrap_or(false);
+    if !allowed {
         return;
     }
     let Some(blob) = protect(&encode(k)) else {
@@ -396,6 +447,52 @@ mod tests {
         ] {
             assert!(decode(bad).is_none(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn logout_slot_is_single_use_and_expires() {
+        let k = ok("CF_Authorization", HOST).unwrap(); // expires NOW + 3600
+        // use: first take returns it, the second finds nothing
+        let mut s = Slot::new();
+        s.put(k.clone(), NOW);
+        assert!(s.take(NOW + 1.0).is_some());
+        assert!(s.is_empty() && s.take(NOW + 1.0).is_none());
+        // TTL: still there at 30 s, gone after; an expired take also empties it
+        s.put(k.clone(), NOW);
+        assert!(s.take(NOW + SLOT_TTL_SECS).is_some());
+        s.put(k.clone(), NOW);
+        assert!(s.take(NOW + SLOT_TTL_SECS + 0.5).is_none());
+        assert!(s.is_empty());
+        // the cookie itself expired: never handed back
+        s.put(k.clone(), NOW + 3500.0);
+        assert!(s.take(NOW + 3601.0).is_none());
+        // one slot: a new value replaces the old one
+        let mut k2 = k.clone();
+        k2.value = "other.value".to_string();
+        s.put(k.clone(), NOW);
+        s.put(k2.clone(), NOW);
+        assert!(s.take(NOW + 1.0).map(|x| x.value == "other.value").unwrap_or(false));
+        // window close
+        s.put(k, NOW);
+        s.drop_it();
+        assert!(s.is_empty() && s.take(NOW + 1.0).is_none());
+    }
+
+    #[test]
+    fn a_revoked_value_is_never_saved_after_logout() {
+        let k = ok("CF_Authorization", HOST).unwrap();
+        // normal: not revoked, not stored -> saved (so access-session.bin may be created)
+        assert!(may_save(None, None, &k));
+        // after Log out the live value is revoked: refused, even when nothing is stored
+        assert!(!may_save(Some(k.value.as_str()), None, &k));
+        // the cookie put back for the Access logout is that same value: still refused
+        assert!(!may_save(Some(k.value.as_str()), Some(&k), &k));
+        // a new PIN login gives a new value: saved again
+        let mut fresh = k.clone();
+        fresh.value = "new.session".to_string();
+        assert!(may_save(Some(k.value.as_str()), None, &fresh));
+        // unchanged value is not rewritten
+        assert!(!may_save(None, Some(&k), &k));
     }
 
     #[test]

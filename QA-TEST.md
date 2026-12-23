@@ -42,7 +42,7 @@ Needs the web side (staging first, then production) that reads the header. Test 
 7. Uninstall the app (Settings -> Apps). Expected: the email file is gone. Update to a newer build instead: the file stays.
 8. IPC (reviewed in the diff, not clicked): `src-tauri/capabilities/default.json` has no `remote` entry and lists only `allow-save-device-email`; `withGlobalTauri` is false.
 
-## 2d. Kept Access session (0.2.2)
+## 2d. Kept Access session (0.2.2, Log out fix 0.2.3)
 
 Needs a Windows PC, a real PIN login and a way to look at files. Use a normal user, not an admin session.
 
@@ -51,7 +51,8 @@ Needs a Windows PC, a real PIN login and a way to look at files. Use a normal us
 3. **File:** `%APPDATA%\com.everyspareparts.esptracker\access-session.bin` exists, is binary, and contains no readable cookie text (open it in Notepad). No other cookie is stored anywhere in that folder.
 4. **Another Windows user:** sign in as a second Windows user on the same PC, copy the file into that user's matching folder, start the app: it must be unreadable, the file is deleted, and the PIN is asked.
 5. **Expiry:** edit nothing by hand. Ask the office team to end the Access session (revoke) or wait past its length: the PIN comes back, and a new login replaces the file. The restored cookie never lives longer than its original expiry.
-6. **Log out:** use the app's Log out. The file is gone at once. The Signed out page shows, then the window goes to the Access logout page (this replaces our page; expected). A GET of `/logout` (typing it) must do nothing; close and reopen: **the PIN is asked**. Log in again and check a new file appears.
+6. **Log out (0.2.3):** use the app's Log out. The Signed out page shows, then the window goes to **Cloudflare's logged-out page** (not "No Access cookie found"). The file `access-session.bin` is gone at once and **is not created again** (check again after a minute and after closing the app). Typing `/logout` (a GET) does nothing. Close and reopen: **the PIN is asked**. Log in again and check that a new file appears.
+   **Old copy refused:** before this step, copy `access-session.bin` somewhere safe. After Log out, put the copy back in the same folder (same Windows user) and start the app: the PIN must still be asked (Cloudflare refuses the ended session) and the file is deleted again.
 7. **Off switch:** create an empty `%ProgramData%\com.everyspareparts.esptracker\keep-session.off` (needs an administrator). Start the app: PIN asked, and no `access-session.bin` is created or it is deleted. Remove the file again to turn it back on.
 8. **Uninstall:** uninstall; the file is gone. Update (not uninstall) keeps it.
 9. **Report:** whether the real `CF_Authorization` cookie was accepted (HttpOnly or not does not matter), and whether Log out left the Signed out page or went on to Cloudflare's page.
