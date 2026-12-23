@@ -211,6 +211,75 @@ pub fn slot_drop() {
     }
 }
 
+/// What a finished top-level load was, for the restore check.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Seen {
+    App,
+    Access,
+    Other,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Outcome {
+    Accepted,
+    Refused,
+    Nothing,
+}
+
+/// After a restore, the first load that is on the app host means Cloudflare accepted the cookie; the
+/// first load on the Access (PIN) host means it was refused. Bundled pages and others are ignored.
+pub struct Watch(bool);
+
+impl Watch {
+    pub const fn new() -> Self {
+        Watch(false)
+    }
+    pub fn arm(&mut self) {
+        self.0 = true;
+    }
+    pub fn on_load(&mut self, seen: Seen) -> Outcome {
+        if !self.0 {
+            return Outcome::Nothing;
+        }
+        match seen {
+            Seen::App => {
+                self.0 = false;
+                Outcome::Accepted
+            }
+            Seen::Access => {
+                self.0 = false;
+                Outcome::Refused
+            }
+            Seen::Other => Outcome::Nothing,
+        }
+    }
+}
+
+static WATCH: Mutex<Watch> = Mutex::new(Watch::new());
+
+pub fn watch_arm() {
+    if let Ok(mut w) = WATCH.lock() {
+        w.arm();
+    }
+}
+pub fn watch_on_load(seen: Seen) -> Outcome {
+    WATCH.lock().map(|mut w| w.on_load(seen)).unwrap_or(Outcome::Nothing)
+}
+
+pub fn classify(uri: &str) -> Seen {
+    if is_on_app_host(uri) {
+        return Seen::App;
+    }
+    let on_access = Url::parse(uri)
+        .map(|u| u.scheme() == "https" && u.host_str().map(|h| h.eq_ignore_ascii_case(crate::ACCESS_HOST)).unwrap_or(false))
+        .unwrap_or(false);
+    if on_access {
+        Seen::Access
+    } else {
+        Seen::Other
+    }
+}
+
 /// A value may be saved unless Log out revoked it or it is already what is stored.
 fn may_save(revoked: Option<&str>, stored: Option<&Kept>, k: &Kept) -> bool {
     revoked != Some(k.value.as_str()) && stored != Some(k)
@@ -297,6 +366,7 @@ pub fn remember(app: &AppHandle, k: &Kept) {
     if let Ok(mut g) = STORED.lock() {
         *g = Some(k.clone());
     }
+    eprintln!("session saved");
 }
 
 // ---- DPAPI (current Windows user) ----------------------------------------------------------------
@@ -493,6 +563,32 @@ mod tests {
         assert!(may_save(Some(k.value.as_str()), None, &fresh));
         // unchanged value is not rewritten
         assert!(!may_save(None, Some(&k), &k));
+    }
+
+    #[test]
+    fn a_refused_restore_is_noticed_once() {
+        let mut w = Watch::new();
+        // not armed (nothing restored): never anything to do
+        assert!(w.on_load(Seen::Access) == Outcome::Nothing);
+        // restored: the bundled splash and other pages do not decide
+        w.arm();
+        assert!(w.on_load(Seen::Other) == Outcome::Nothing);
+        // the PIN host first: refused, and only once
+        assert!(w.on_load(Seen::Access) == Outcome::Refused);
+        assert!(w.on_load(Seen::Access) == Outcome::Nothing);
+        // the app host first: accepted, and a later PIN page (for example Log out) is not "refused"
+        w.arm();
+        assert!(w.on_load(Seen::App) == Outcome::Accepted);
+        assert!(w.on_load(Seen::Access) == Outcome::Nothing);
+    }
+
+    #[test]
+    fn pages_are_classified_by_exact_host() {
+        assert!(classify("https://ops.everyspareparts.com/login") == Seen::App);
+        assert!(classify(&format!("https://{}/cdn-cgi/access/login/x", crate::ACCESS_HOST)) == Seen::Access);
+        assert!(classify(&format!("http://{}/", crate::ACCESS_HOST)) == Seen::Other);
+        assert!(classify("http://tauri.localhost/splash.html") == Seen::Other);
+        assert!(classify("https://ops.everyspareparts.com.evil.test/") == Seen::Other);
     }
 
     #[test]

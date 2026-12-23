@@ -128,6 +128,9 @@ pub unsafe fn install(core: &ICoreWebView2, app: &AppHandle) -> windows::core::R
         if let Some(k) = session::load_valid(app) {
             if inject(&cm, &k).is_err() {
                 eprintln!("session not restored");
+            } else {
+                session::watch_arm(); // then see whether Cloudflare accepts or refuses it
+                eprintln!("session restored");
             }
         }
 
@@ -185,6 +188,25 @@ pub unsafe fn install(core: &ICoreWebView2, app: &AppHandle) -> windows::core::R
                         return Ok(());
                     };
                     let src = pw(|p| sender.Source(p))?;
+                    match session::watch_on_load(session::classify(&src)) {
+                        session::Outcome::Refused => {
+                            // The restored cookie was refused (the PIN page came up): delete the file,
+                            // never save that value again, and remove the stale copy from this
+                            // profile so it cannot sit next to the new one.
+                            session::forget(&app);
+                            if let Ok(cm) = sender.cast::<ICoreWebView2_2>().and_then(|w| w.CookieManager()) {
+                                let _ = cm.DeleteCookiesWithDomainAndPath(
+                                    &HSTRING::from(session::COOKIE_NAME),
+                                    &HSTRING::from(crate::APP_HOST),
+                                    &HSTRING::from("/"),
+                                );
+                            }
+                            eprintln!("session refused, file removed");
+                            return Ok(());
+                        }
+                        session::Outcome::Accepted => eprintln!("session accepted"),
+                        session::Outcome::Nothing => {}
+                    }
                     if !session::is_on_app_host(&src) {
                         return Ok(());
                     }
