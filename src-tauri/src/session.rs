@@ -9,7 +9,7 @@
 //! - Never extended: it is restored only while it has not expired, with its original expiry.
 //! - Log out deletes it. A per-machine switch file turns the whole feature off (default on).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -152,15 +152,24 @@ fn off_switch_path(app: &AppHandle) -> Option<PathBuf> {
     std::env::var_os("ProgramData").map(|p| PathBuf::from(p).join(&app.config().identifier).join(OFF_SWITCH))
 }
 
+/// The feature is on unless the off-switch file exists.
+fn enabled_at(off_switch: Option<&Path>) -> bool {
+    !off_switch.map(|p| p.exists()).unwrap_or(false)
+}
+
 /// The feature is on unless an administrator created the off-switch file on this PC.
 pub fn enabled(app: &AppHandle) -> bool {
-    !off_switch_path(app).map(|p| p.exists()).unwrap_or(false)
+    enabled_at(off_switch_path(app).as_deref())
+}
+
+fn delete_at(file: &Path) {
+    let _ = std::fs::remove_file(file);
+    let _ = std::fs::remove_file(file.with_extension("tmp"));
 }
 
 fn delete_files(app: &AppHandle) {
     if let Some(p) = file_path(app) {
-        let _ = std::fs::remove_file(&p);
-        let _ = std::fs::remove_file(p.with_extension("tmp"));
+        delete_at(&p);
     }
 }
 
@@ -307,66 +316,94 @@ pub fn revoke(app: &AppHandle, value: &str) {
     }
 }
 
+type Crypt = fn(&[u8]) -> Option<Vec<u8>>;
+
+/// Restore step on a given file: the cookie, if the feature is on, the file decrypts and parses, and
+/// it has not expired. Anything else deletes the file and returns None. (Testable: no app handle.)
+fn load_at(file: &Path, enabled: bool, now: f64, unprotect: Crypt) -> Option<Kept> {
+    if !enabled {
+        delete_at(file);
+        return None;
+    }
+    let Ok(blob) = std::fs::read(file) else {
+        return None; // no file: nothing to do
+    };
+    let kept = unprotect(&blob).and_then(|plain| decode(&plain)).filter(|k| usable(k, now));
+    if kept.is_none() {
+        delete_at(file);
+    }
+    kept
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Saved {
+    Written,
+    Skipped,
+    Failed,
+}
+
+/// Save step on a given file. Off: deletes the file, writes nothing. Revoked or unchanged: skipped.
+fn save_at(
+    file: &Path,
+    enabled: bool,
+    revoked: Option<&str>,
+    stored: Option<&Kept>,
+    k: &Kept,
+    protect: Crypt,
+) -> Saved {
+    if !enabled {
+        delete_at(file);
+        return Saved::Skipped;
+    }
+    if !may_save(revoked, stored, k) {
+        return Saved::Skipped;
+    }
+    let Some(blob) = protect(&encode(k)) else {
+        return Saved::Failed;
+    };
+    if let Some(dir) = file.parent() {
+        if std::fs::create_dir_all(dir).is_err() {
+            return Saved::Failed;
+        }
+    }
+    let tmp = file.with_extension("tmp");
+    if std::fs::write(&tmp, &blob).and_then(|_| std::fs::rename(&tmp, file)).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return Saved::Failed;
+    }
+    Saved::Written
+}
+
 /// At start-up: the stored cookie, if the feature is on, the file decrypts and parses, and it has not
 /// expired. Anything else deletes the file and returns None.
 pub fn load_valid(app: &AppHandle) -> Option<Kept> {
-    if !enabled(app) {
-        delete_files(app);
-        return None;
-    }
     let path = file_path(app)?;
-    let Ok(blob) = std::fs::read(&path) else {
-        return None; // no file: nothing to do
-    };
-    let kept = unprotect(&blob).and_then(|plain| decode(&plain)).filter(|k| usable(k, now()));
-    match kept {
-        Some(k) => {
-            if let Ok(mut g) = STORED.lock() {
-                *g = Some(k.clone());
-            }
-            Some(k)
-        }
-        None => {
-            delete_files(app);
-            None
-        }
+    let kept = load_at(&path, enabled(app), now(), unprotect)?;
+    if let Ok(mut g) = STORED.lock() {
+        *g = Some(kept.clone());
     }
+    Some(kept)
 }
 
 /// Save a cookie seen in the live profile. No-op when off, unchanged, or revoked by Log out.
 pub fn remember(app: &AppHandle, k: &Kept) {
-    if !enabled(app) {
-        delete_files(app);
-        return;
-    }
-    let revoked = REVOKED.lock().ok().and_then(|g| g.clone());
-    let allowed = STORED.lock().ok().map(|g| may_save(revoked.as_deref(), g.as_ref(), k)).unwrap_or(false);
-    if !allowed {
-        return;
-    }
-    let Some(blob) = protect(&encode(k)) else {
-        eprintln!("session not kept");
-        return;
-    };
     let Some(path) = file_path(app) else {
         return;
     };
-    if let Some(dir) = path.parent() {
-        if std::fs::create_dir_all(dir).is_err() {
-            eprintln!("session not kept");
-            return;
-        }
-    }
-    let tmp = path.with_extension("tmp");
-    if std::fs::write(&tmp, &blob).and_then(|_| std::fs::rename(&tmp, &path)).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-        eprintln!("session not kept");
+    let revoked = REVOKED.lock().ok().and_then(|g| g.clone());
+    let Ok(stored) = STORED.lock().map(|g| g.clone()) else {
         return;
+    };
+    match save_at(&path, enabled(app), revoked.as_deref(), stored.as_ref(), k, protect) {
+        Saved::Written => {
+            if let Ok(mut g) = STORED.lock() {
+                *g = Some(k.clone());
+            }
+            eprintln!("session saved");
+        }
+        Saved::Failed => eprintln!("session not kept"),
+        Saved::Skipped => {}
     }
-    if let Ok(mut g) = STORED.lock() {
-        *g = Some(k.clone());
-    }
-    eprintln!("session saved");
 }
 
 // ---- DPAPI (current Windows user) ----------------------------------------------------------------
@@ -563,6 +600,127 @@ mod tests {
         assert!(may_save(Some(k.value.as_str()), None, &fresh));
         // unchanged value is not rewritten
         assert!(!may_save(None, Some(&k), &k));
+    }
+
+    // ---- restore path: save, reopen, restore (fake reversible "encryption", real files) ----------
+
+    fn fake_protect(plain: &[u8]) -> Option<Vec<u8>> {
+        let mut v = b"FAKE".to_vec();
+        v.extend(plain.iter().map(|b| b ^ 0x5a));
+        Some(v)
+    }
+    fn fake_unprotect(blob: &[u8]) -> Option<Vec<u8>> {
+        blob.strip_prefix(b"FAKE").map(|r| r.iter().map(|b| b ^ 0x5a).collect())
+    }
+    fn failing_protect(_: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// A fresh folder per test, removed at the end.
+    struct Dir(PathBuf);
+    impl Dir {
+        fn new(name: &str) -> Dir {
+            let t = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+            let d = std::env::temp_dir().join(format!("esp-session-test-{}-{name}-{t}", std::process::id()));
+            std::fs::create_dir_all(&d).unwrap();
+            Dir(d)
+        }
+        fn file(&self) -> PathBuf {
+            self.0.join("sub").join(FILE_NAME)
+        }
+    }
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn save_then_reopen_restores_the_same_cookie_with_its_original_expiry() {
+        let d = Dir::new("roundtrip");
+        let k = ok("CF_Authorization", HOST).unwrap();
+        assert!(save_at(&d.file(), true, None, None, &k, fake_protect) == Saved::Written);
+        // the file is not readable text
+        let raw = std::fs::read(d.file()).unwrap();
+        assert!(!String::from_utf8_lossy(&raw).contains(&k.value));
+        // "reopen": a fresh load, any time before the expiry
+        let back = load_at(&d.file(), true, NOW + 60.0, fake_unprotect).expect("restored");
+        assert!(back == k);
+        assert!(back.expires == k.expires);
+        // the file is kept for the next launch too
+        assert!(d.file().exists());
+        // an unchanged cookie is not rewritten
+        assert!(save_at(&d.file(), true, None, Some(&k), &k, fake_protect) == Saved::Skipped);
+    }
+
+    #[test]
+    fn expired_garbage_or_foreign_files_are_not_restored_and_are_removed() {
+        let d = Dir::new("bad");
+        let k = ok("CF_Authorization", HOST).unwrap();
+        // expired
+        assert!(save_at(&d.file(), true, None, None, &k, fake_protect) == Saved::Written);
+        assert!(load_at(&d.file(), true, NOW + 3600.0, fake_unprotect).is_none());
+        assert!(!d.file().exists());
+        // not decryptable (another user, or damaged)
+        std::fs::create_dir_all(d.file().parent().unwrap()).unwrap();
+        std::fs::write(d.file(), b"not encrypted at all").unwrap();
+        assert!(load_at(&d.file(), true, NOW, fake_unprotect).is_none());
+        assert!(!d.file().exists());
+        // decrypts but is not a valid payload
+        std::fs::write(d.file(), fake_protect(b"v1\nbad value\n1\n1\n1").unwrap()).unwrap();
+        assert!(load_at(&d.file(), true, NOW, fake_unprotect).is_none());
+        assert!(!d.file().exists());
+        // no file at all: nothing to restore, nothing created
+        assert!(load_at(&d.file(), true, NOW, fake_unprotect).is_none());
+        assert!(!d.file().exists());
+    }
+
+    #[test]
+    fn a_refused_old_copy_is_removed_and_its_value_is_never_saved_again() {
+        let d = Dir::new("refused");
+        let old = ok("CF_Authorization", HOST).unwrap();
+        assert!(save_at(&d.file(), true, None, None, &old, fake_protect) == Saved::Written);
+        // start: the old copy is restored (and would be injected) ...
+        assert!(load_at(&d.file(), true, NOW, fake_unprotect).is_some());
+        // ... Cloudflare shows the PIN page: refused. The file goes, the value is revoked.
+        delete_at(&d.file());
+        assert!(!d.file().exists());
+        assert!(save_at(&d.file(), true, Some(old.value.as_str()), None, &old, fake_protect) == Saved::Skipped);
+        assert!(!d.file().exists()); // not created again
+        // the new PIN sign-in gives a new value: saved, and restored on the next launch
+        let mut fresh = old.clone();
+        fresh.value = "fresh.after.pin".to_string();
+        fresh.expires = NOW + 7200.0;
+        assert!(save_at(&d.file(), true, Some(old.value.as_str()), None, &fresh, fake_protect) == Saved::Written);
+        let back = load_at(&d.file(), true, NOW + 60.0, fake_unprotect).unwrap();
+        assert!(back == fresh);
+    }
+
+    #[test]
+    fn the_off_switch_stops_both_save_and_restore() {
+        let d = Dir::new("off");
+        let k = ok("CF_Authorization", HOST).unwrap();
+        // the switch file itself
+        let off = d.0.join("keep-session.off");
+        assert!(enabled_at(Some(&off)));
+        assert!(enabled_at(None));
+        std::fs::write(&off, b"").unwrap();
+        assert!(!enabled_at(Some(&off)));
+        // save: nothing is written
+        assert!(save_at(&d.file(), false, None, None, &k, fake_protect) == Saved::Skipped);
+        assert!(!d.file().exists());
+        // restore: nothing is restored, and a file left from before is deleted
+        assert!(save_at(&d.file(), true, None, None, &k, fake_protect) == Saved::Written);
+        assert!(load_at(&d.file(), false, NOW, fake_unprotect).is_none());
+        assert!(!d.file().exists());
+    }
+
+    #[test]
+    fn a_failed_encryption_writes_nothing() {
+        let d = Dir::new("nocrypt");
+        let k = ok("CF_Authorization", HOST).unwrap();
+        assert!(save_at(&d.file(), true, None, None, &k, failing_protect) == Saved::Failed);
+        assert!(!d.file().exists()); // never a clear-text fallback
     }
 
     #[test]
