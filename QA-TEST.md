@@ -54,10 +54,23 @@ Needs a Windows PC, a real PIN login and a way to look at files. Use a normal us
 6. **Log out, then Sign in again:** use the app's Log out. The app's Signed out page shows; **no Cloudflare page is ever shown** (not even for a moment). Press **Sign in again** on that page: the app login appears with **no PIN**, and **password and code are asked**. The file `access-session.bin` is still there. Typing `/logout` (a GET) does nothing. Repeat Log out three times in a row: same result each time. Close with X and reopen: no PIN, password + code asked.
 6a. **Offline Log out:** with the network cable out (or Wi-Fi off), use Log out. The Retry screen shows (the Log out could not be sent). Reconnect and press Retry: the app is still signed in or at its login, never a Cloudflare page, never a blank window.
 6b. **Refused copy:** make the Access session invalid (the office team revokes it) while the file is still there, then start the app: the PIN page shows, and **the old file is deleted as soon as the PIN page shows** (before you type the PIN). A new file appears only after the new sign-in.
-6c. **Trace (when a reopen asks the PIN although a file exists):** the release app has no console. Close the app, then start it from PowerShell with stderr sent to a file and read the fixed lines in it: `Start-Process "<install path>\ESP Tracker.exe" -RedirectStandardError "$env:TEMP\esp-trace.txt"`. `session saved` after a sign-in; on reopen `session restored` then either `session accepted` (no PIN, good) or `session refused, file removed` (Cloudflare refused the cookie; the PIN page follows). `session not restored` or `session not kept` mean the cookie manager, DPAPI or the file write failed. No line ever contains a cookie name, value or address. Send these lines with the report.
+6c. **Trace (when a reopen asks the PIN although a file exists):** the release app has no console. Close the app, then start it from PowerShell with stderr sent to a file and read the fixed lines in it: `Start-Process "<install path>\esp-tracker-desktop.exe" -RedirectStandardError "$env:TEMP\esp-trace.txt"`. `session saved` after a sign-in; on reopen `session restored` then either `session accepted` (no PIN, good) or `session refused, file removed` (Cloudflare refused the cookie; the PIN page follows). `session not restored` or `session not kept` mean the cookie manager, DPAPI or the file write failed. No line ever contains a cookie name, value or address. Send these lines with the report.
 7. **Off switch:** create an empty `%ProgramData%\com.everyspareparts.esptracker\keep-session.off` (needs an administrator). Start the app: PIN asked **at every launch**, and no `access-session.bin` is created, or an existing one is deleted. After Log out, Sign in again also asks the PIN. Remove the file again to turn it back on.
 8. **Uninstall:** uninstall; the file is gone. Update (not uninstall) keeps it.
 9. **Report:** whether the real `CF_Authorization` cookie was accepted (HttpOnly or not does not matter).
+
+## 2e. Failed load while online (0.2.5)
+
+Needs a Windows PC. Our Retry screen must replace the web view's own error page when the connection to the app host is closed or reset while the internet is on. HTTP error pages and certificate errors are not changed.
+
+1. Start the app with stderr sent to a file (step 6c of 2d). Sign in as usual.
+2. While online, make the connection to the app host fail once (an admin-agreed filter or proxy that closes it; blocking the program in the firewall is the offline case, not this one). Then click a link or sign in again.
+3. Expected: our Retry screen (logo, Retry button) appears, never the "can't reach this page / ERR_" page. It stays until a person clicks Retry (it does not go back by itself). The stderr trace holds one fixed line, `load failed: <name>`, with a fixed name such as `connection_aborted`. No address, cookie or typed value anywhere.
+4. Remove the cause, click Retry: the site opens at the sign-in start address (a plain page load; no form is sent again).
+5. A 403, 419, 429 or 5xx page from the server stays as the server sent it. A certificate error stays blocked and has no "continue anyway".
+6. Log out, then Sign in again, still works as in 2d.6. After a failed load the saved-session file is unchanged (same size and time).
+7. Real offline (cable out) still shows Retry and returns by itself when the network is back, as in section 5.
+8. If the error page still appears for a closed connection, send the exact error text from the page and the trace (no `load failed` line means that failure kind is not on the list).
 
 ## 3. Create a quote (made-up data)
 1. New quote: client "Sample Trading LLC", project code P1, assign to the test user, customer ref "TEST-REF-1".

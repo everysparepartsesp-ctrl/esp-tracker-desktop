@@ -3,6 +3,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod device;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod loadfail;
 #[cfg(windows)]
 mod winhooks;
 #[cfg(windows)]
@@ -204,6 +206,22 @@ pub(crate) fn after_email_saved(app: &AppHandle) {
     });
 }
 
+/// A main-page load on the app host failed at the connection level (decided in `loadfail.rs`).
+/// When the host still answers on port 443 the PC is online, so show our Retry page (staff click
+/// Retry; the recovery loop stays off). When it does not answer, the normal offline path applies.
+#[cfg(windows)]
+pub(crate) fn show_load_failed(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if online() {
+            if let Some(w) = app.get_webview_window("main") {
+                loadfail::mark_shown();
+                go_offline(&w);
+            }
+        }
+    });
+}
+
 async fn check_update(app: tauri::AppHandle) -> tauri_plugin_updater::Result<()> {
     if let Some(update) = app.updater()?.check().await? {
         // Signature is verified against the public key in tauri.conf.json.
@@ -295,6 +313,10 @@ fn main() {
                         }
                     }
                     if is_allowed(url) {
+                        // Staff went back to the site (Retry or a link): the failed-load Retry page is over.
+                        if is_remote_allowed(url) {
+                            loadfail::clear();
+                        }
                         true
                     } else {
                         open_external(&h_nav, url);
@@ -392,7 +414,9 @@ fn main() {
                         } else if !on_retry {
                             go_offline(&w);
                         }
-                    } else if on_retry && online() {
+                    } else if on_retry && online() && !loadfail::is_shown() {
+                        // Not while the Retry page is showing because a load failed with the network up:
+                        // then only a click on Retry goes back (no automatic loop).
                         if let Ok(u) = Url::parse(START_URL) {
                             let _ = w.navigate(u);
                         }

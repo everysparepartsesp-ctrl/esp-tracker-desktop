@@ -15,11 +15,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::AppHandle;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    take_pwstr, GetCookiesCompletedHandler, NavigationCompletedEventHandler,
+    take_pwstr, GetCookiesCompletedHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler,
     WebResourceRequestedEventHandler,
 };
 use windows::core::{Interface, BOOL, HSTRING, PWSTR};
 
+use crate::loadfail;
 use crate::session::{self, Kept};
 
 /// When Log out started (seconds since the epoch), 0 = not pending. Valid for 30 seconds.
@@ -134,6 +135,18 @@ pub unsafe fn install(core: &ICoreWebView2, app: &AppHandle) -> windows::core::R
             )?;
         }
 
+        // 2b. Remember whether the latest top-level navigation was aimed at the app host (the load
+        //     failure rule needs it; the error page's own address is not relied on).
+        core.add_NavigationStarting(
+            &NavigationStartingEventHandler::create(Box::new(|_, args| {
+                if let Some(args) = args {
+                    loadfail::set_target(&pw(|p| args.Uri(p))?);
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+
         // 3. After a top-level load on the app host: finish a pending Log out, or look at the cookies.
         {
             let app = app.clone();
@@ -145,8 +158,10 @@ pub unsafe fn install(core: &ICoreWebView2, app: &AppHandle) -> windows::core::R
                     let src = pw(|p| sender.Source(p))?;
                     // Only a successful load counts as having reached a page; a failed one is "other".
                     let mut ok = BOOL::default();
+                    let mut status = COREWEBVIEW2_WEB_ERROR_STATUS(0);
                     if let Some(a) = args {
                         let _ = a.IsSuccess(&mut ok);
+                        let _ = a.WebErrorStatus(&mut status);
                     }
                     let ok = ok.as_bool();
                     let seen = if ok { session::classify(&src) } else { session::Seen::Other };
@@ -169,7 +184,22 @@ pub unsafe fn install(core: &ICoreWebView2, app: &AppHandle) -> windows::core::R
                         session::Outcome::Accepted => eprintln!("session accepted"),
                         session::Outcome::Nothing => {}
                     }
-                    if !ok || !session::is_on_app_host(&src) {
+                    if !ok {
+                        // A failed load never touches the session (no save, no delete). When the
+                        // connection itself failed on the app host, show our Retry page; nothing is
+                        // resent. A pending Log out is left alone.
+                        let pending = session::within(
+                            LOGOUT_AT.load(Ordering::Relaxed),
+                            session::now(),
+                            session::LOGOUT_WINDOW_SECS,
+                        );
+                        if let Some(name) = loadfail::decide(false, loadfail::target_is_app(), status.0, pending) {
+                            eprintln!("load failed: {name}");
+                            crate::show_load_failed(&app);
+                        }
+                        return Ok(());
+                    }
+                    if !session::is_on_app_host(&src) {
                         return Ok(());
                     }
                     let at = LOGOUT_AT.swap(0, Ordering::Relaxed);
