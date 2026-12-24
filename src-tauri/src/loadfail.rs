@@ -6,15 +6,19 @@
 //! Rules (Security, desktop 0.2.5):
 //! - Act only on a failed top-level load whose target was the app host over https. Frames,
 //!   cancelled loads, downloads, the Cloudflare sign-in host and local pages never count.
-//! - Only connection-level failures count. HTTP error pages (403, 419, 429, 5xx) are successful
-//!   loads for the web view and are never touched. Certificate errors stay with the web view.
+//! - Only when NO HTTP answer arrived (the HTTP status code of the load is 0, and it was readable).
+//!   The web view reports `IsSuccess = false` for 4xx answers and `connection_aborted` for a page
+//!   stopped after a 200, so the failure kind alone is not enough: any answer (403, 419, 429, 5xx,
+//!   200 ...) keeps the web view's own page. Only then the failure kind must be a connection kind;
+//!   certificate errors stay with the web view.
+//! - A navigation that became a download (an export) is never replaced.
 //! - While a Log out is pending, nothing is done.
 //! - Nothing is retried here. The Retry page opens the fixed start address with a plain GET only
 //!   when staff click it. The automatic return of the recovery loop is switched off while this
 //!   page is showing.
 //! - Only a fixed name is ever logged. The session file is not touched by anything in this file.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// Fixed names of the WebView2 failure kinds that count as "the connection failed".
 /// Everything else (certificates, cancelled, redirect failed, unexpected, unknown, credentials
@@ -55,19 +59,53 @@ pub fn status_name(status: i32) -> &'static str {
     }
 }
 
-/// `Some(fixed name)` when our Retry page should replace the failed page.
-pub fn decide(load_ok: bool, target_is_app_host: bool, status: i32, logout_pending: bool) -> Option<&'static str> {
-    if load_ok || !target_is_app_host || logout_pending {
+/// `Some(fixed name)` when our Retry page should replace the failed page. `http_status` is the HTTP
+/// status code of the load: `Some(0)` means no HTTP answer arrived; `None` means it could not be
+/// read (then nothing is done).
+pub fn decide(
+    load_ok: bool,
+    target_is_app_host: bool,
+    status: i32,
+    http_status: Option<i32>,
+    logout_pending: bool,
+) -> Option<&'static str> {
+    if load_ok || !target_is_app_host || logout_pending || http_status != Some(0) {
         return None;
     }
     connection_failure(status)
 }
 
-// The target of the latest top-level navigation was the app host (https). Set at navigation start.
+/// Fixed word for the trace: whether an HTTP answer arrived.
+pub fn answer_word(http_status: Option<i32>) -> &'static str {
+    match http_status {
+        Some(0) => "no_answer",
+        Some(_) => "answered",
+        None => "unreadable",
+    }
+}
+
+// The target of the latest top-level navigation was the app host (https). Set at navigation start,
+// which also raises the navigation counter.
 static TARGET_APP: AtomicBool = AtomicBool::new(false);
+static NAV: AtomicU64 = AtomicU64::new(1);
+// The navigation (counter value) during which a download started; 0 = none.
+static DOWNLOAD_NAV: AtomicU64 = AtomicU64::new(0);
 
 pub fn set_target(uri: &str) {
     TARGET_APP.store(crate::session::is_on_app_host(uri), Ordering::Relaxed);
+    NAV.fetch_add(1, Ordering::Relaxed);
+}
+pub fn nav_count() -> u64 {
+    NAV.load(Ordering::Relaxed)
+}
+/// A download started (the export is a form POST that becomes a file). Not a failed page.
+pub fn note_download() {
+    DOWNLOAD_NAV.store(nav_count(), Ordering::Relaxed);
+}
+/// Still right to replace the page? No newer navigation has started since the failure, and that
+/// navigation did not turn into a download. Checked again just before the page is replaced.
+pub fn still_current(failed_nav: u64) -> bool {
+    nav_count() == failed_nav && DOWNLOAD_NAV.load(Ordering::Relaxed) != failed_nav
 }
 pub fn target_is_app() -> bool {
     TARGET_APP.load(Ordering::Relaxed)
@@ -124,34 +162,61 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_main_load_on_the_app_host_shows_retry() {
-        assert_eq!(decide(false, true, 9, false), Some("connection_aborted"));
-        assert_eq!(decide(false, true, 10, false), Some("connection_reset"));
+    fn a_failed_main_load_with_no_http_answer_shows_retry() {
+        assert_eq!(decide(false, true, 9, Some(0), false), Some("connection_aborted"));
+        assert_eq!(decide(false, true, 10, Some(0), false), Some("connection_reset"));
+        for s in 6..=13 {
+            assert!(decide(false, true, s, Some(0), false).is_some(), "status {s}");
+        }
+    }
+
+    #[test]
+    fn any_http_answer_keeps_the_web_views_own_page() {
+        // IsSuccess is false for a 4xx answer, and connection_aborted is also reported for a page
+        // stopped after a 200: only "no HTTP answer" may act.
+        for code in [200, 403, 404, 419, 429, 500, 503] {
+            for s in 0..=18 {
+                assert_eq!(decide(false, true, s, Some(code), false), None, "http {code} kind {s}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_unreadable_http_status_does_nothing() {
+        for s in 0..=18 {
+            assert_eq!(decide(false, true, s, None, false), None);
+        }
     }
 
     #[test]
     fn a_successful_load_is_never_touched() {
-        // HTTP error pages (403, 419, 429, 5xx) are successful loads for the web view.
         for s in 0..=18 {
-            assert_eq!(decide(true, true, s, false), None);
+            assert_eq!(decide(true, true, s, Some(0), false), None);
         }
     }
 
     #[test]
     fn other_hosts_and_local_pages_are_ignored() {
-        assert_eq!(decide(false, false, 9, false), None);
+        assert_eq!(decide(false, false, 9, Some(0), false), None);
     }
 
     #[test]
     fn certificate_errors_and_cancelled_loads_are_not_acted_on() {
         for s in [1, 2, 3, 4, 5, 14] {
-            assert_eq!(decide(false, true, s, false), None);
+            assert_eq!(decide(false, true, s, Some(0), false), None);
         }
     }
 
     #[test]
     fn nothing_is_done_while_log_out_is_pending() {
-        assert_eq!(decide(false, true, 9, true), None);
+        assert_eq!(decide(false, true, 9, Some(0), true), None);
+    }
+
+    #[test]
+    fn answer_words_are_fixed() {
+        assert_eq!(answer_word(Some(0)), "no_answer");
+        assert_eq!(answer_word(Some(403)), "answered");
+        assert_eq!(answer_word(None), "unreadable");
     }
 
     #[test]
@@ -173,5 +238,23 @@ mod tests {
         assert!(is_shown());
         clear();
         assert!(!is_shown());
+    }
+
+    #[test]
+    fn a_newer_navigation_or_a_download_cancels_the_retry_page() {
+        set_target("https://ops.everyspareparts.com/quotes");
+        let failed = nav_count();
+        assert!(still_current(failed));
+        // staff moved on (or a link was clicked) before the check finished
+        set_target("https://ops.everyspareparts.com/other");
+        assert!(!still_current(failed));
+        // an export: a download started during the failed navigation
+        let export = nav_count();
+        assert!(still_current(export));
+        note_download();
+        assert!(!still_current(export));
+        // the next navigation is judged on its own
+        set_target("https://ops.everyspareparts.com/quotes");
+        assert!(still_current(nav_count()));
     }
 }

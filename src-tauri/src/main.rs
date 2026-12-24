@@ -206,18 +206,24 @@ pub(crate) fn after_email_saved(app: &AppHandle) {
     });
 }
 
-/// A main-page load on the app host failed at the connection level (decided in `loadfail.rs`).
-/// When the host still answers on port 443 the PC is online, so show our Retry page (staff click
-/// Retry; the recovery loop stays off). When it does not answer, the normal offline path applies.
+/// A main-page load on the app host failed with no HTTP answer (decided in `loadfail.rs`).
+/// After the network check, and only if no newer navigation started and no download began in the
+/// meantime, show our Retry page. When the host still answers on port 443 the PC is online: staff
+/// click Retry and the recovery loop stays off. When it does not answer, the normal offline path
+/// applies (the loop may return by itself).
 #[cfg(windows)]
-pub(crate) fn show_load_failed(app: &AppHandle) {
+pub(crate) fn show_load_failed(app: &AppHandle, failed_nav: u64) {
     let app = app.clone();
     std::thread::spawn(move || {
-        if online() {
-            if let Some(w) = app.get_webview_window("main") {
+        let up = online();
+        if !loadfail::still_current(failed_nav) {
+            return;
+        }
+        if let Some(w) = app.get_webview_window("main") {
+            if up {
                 loadfail::mark_shown();
-                go_offline(&w);
             }
+            go_offline(&w);
         }
     });
 }
@@ -338,7 +344,14 @@ fn main() {
                 // Downloads from our own site only; PDFs open in the default PDF viewer
                 // so the staff member can print them. Nothing else is auto-opened.
                 .on_download(move |_wv, event| match event {
-                    DownloadEvent::Requested { url, .. } => is_remote_allowed(&url),
+                    DownloadEvent::Requested { url, .. } => {
+                        let ok = is_remote_allowed(&url);
+                        if ok {
+                            // An export is a form POST that becomes a file: not a failed page.
+                            loadfail::note_download();
+                        }
+                        ok
+                    }
                     DownloadEvent::Finished { path, success, .. } => {
                         if success {
                             if let Some(p) = path {

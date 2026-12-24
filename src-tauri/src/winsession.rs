@@ -159,9 +159,16 @@ pub unsafe fn install(core: &ICoreWebView2, app: &AppHandle) -> windows::core::R
                     // Only a successful load counts as having reached a page; a failed one is "other".
                     let mut ok = BOOL::default();
                     let mut status = COREWEBVIEW2_WEB_ERROR_STATUS(0);
+                    let mut http: Option<i32> = None; // None = could not be read
                     if let Some(a) = args {
                         let _ = a.IsSuccess(&mut ok);
                         let _ = a.WebErrorStatus(&mut status);
+                        let mut code = 0i32;
+                        if let Ok(a2) = a.cast::<ICoreWebView2NavigationCompletedEventArgs2>() {
+                            if a2.HttpStatusCode(&mut code).is_ok() {
+                                http = Some(code);
+                            }
+                        }
                     }
                     let ok = ok.as_bool();
                     let seen = if ok { session::classify(&src) } else { session::Seen::Other };
@@ -193,12 +200,17 @@ pub unsafe fn install(core: &ICoreWebView2, app: &AppHandle) -> windows::core::R
                             session::now(),
                             session::LOGOUT_WINDOW_SECS,
                         );
-                        if let Some(name) = loadfail::decide(false, loadfail::target_is_app(), status.0, pending) {
+                        if let Some(name) = loadfail::decide(false, loadfail::target_is_app(), status.0, http, pending) {
                             eprintln!("load failed: {name}");
-                            crate::show_load_failed(&app);
+                            crate::show_load_failed(&app, loadfail::nav_count());
                         } else if loadfail::target_is_app() {
-                            // A failed main load on the app host that is not acted on: say which kind.
-                            eprintln!("load failed, not handled: {}", loadfail::status_name(status.0));
+                            // A failed main load on the app host that is not acted on: say which kind
+                            // and whether an HTTP answer arrived (fixed words only).
+                            eprintln!(
+                                "load failed, not handled: {} ({})",
+                                loadfail::status_name(status.0),
+                                loadfail::answer_word(http)
+                            );
                         }
                         return Ok(());
                     }
