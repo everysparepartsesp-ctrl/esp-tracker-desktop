@@ -4,6 +4,7 @@
 //! the unit tests run on every platform.
 //!
 //! Rules (Security, desktop 0.2.5):
+//! (The "unknown" kind counts as a connection kind only together with "no HTTP answer".)
 //! - Act only on a failed top-level load whose target was the app host over https. Frames,
 //!   cancelled loads, downloads, the Cloudflare sign-in host and local pages never count.
 //! - Only when NO HTTP answer arrived (the HTTP status code of the load is 0, and it was readable).
@@ -18,13 +19,16 @@
 //!   page is showing.
 //! - Only a fixed name is ever logged. The session file is not touched by anything in this file.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 /// Fixed names of the WebView2 failure kinds that count as "the connection failed".
 /// Everything else (certificates, cancelled, redirect failed, unexpected, unknown, credentials
 /// required, anything new) is not acted on.
 pub fn connection_failure(status: i32) -> Option<&'static str> {
     match status {
+        // 0 (unknown) counts only because `decide` also requires that no HTTP answer arrived.
+        0 => Some("unknown"),
         6 => Some("server_unreachable"),
         7 => Some("timeout"),
         8 => Some("invalid_server_response"),
@@ -84,31 +88,72 @@ pub fn answer_word(http_status: Option<i32>) -> &'static str {
     }
 }
 
-// The target of the latest top-level navigation was the app host (https). Set at navigation start,
-// which also raises the navigation counter.
-static TARGET_APP: AtomicBool = AtomicBool::new(false);
-static NAV: AtomicU64 = AtomicU64::new(1);
-// The navigation (counter value) during which a download started; 0 = none.
-static DOWNLOAD_NAV: AtomicU64 = AtomicU64::new(0);
-
-pub fn set_target(uri: &str) {
-    TARGET_APP.store(crate::session::is_on_app_host(uri), Ordering::Relaxed);
-    NAV.fetch_add(1, Ordering::Relaxed);
+/// What is known about one top-level navigation, by WebView2's own navigation id. Everything is
+/// tied to the id of the navigation itself, so a later page change (for example our own Retry page
+/// opened by the older offline check) cannot change the verdict on an earlier failed load.
+struct Nav {
+    id: u64,
+    app: bool,
+    download: bool,
 }
-pub fn nav_count() -> u64 {
-    NAV.load(Ordering::Relaxed)
+
+pub struct Navs {
+    list: Vec<Nav>,
+}
+
+const KEEP: usize = 32;
+
+impl Navs {
+    pub const fn new() -> Self {
+        Navs { list: Vec::new() }
+    }
+    /// A top-level navigation started (also for a redirect: same id).
+    pub fn start(&mut self, id: u64, uri: &str) {
+        let app = crate::session::is_on_app_host(uri);
+        if let Some(n) = self.list.iter_mut().find(|n| n.id == id) {
+            n.app = app;
+            return;
+        }
+        if self.list.len() >= KEEP {
+            self.list.remove(0);
+        }
+        self.list.push(Nav { id, app, download: false });
+    }
+    /// A download started; it belongs to the newest navigation (the event carries no id).
+    pub fn note_download(&mut self) {
+        if let Some(n) = self.list.last_mut() {
+            n.download = true;
+        }
+    }
+    /// Was this navigation aimed at the app host over https? `None` = not known (then nothing is done).
+    pub fn target_is_app(&self, id: u64) -> Option<bool> {
+        self.list.iter().find(|n| n.id == id).map(|n| n.app)
+    }
+    /// Still right to replace the page? This is the newest navigation and it did not become a
+    /// download. Checked again just before the page is replaced.
+    pub fn still_current(&self, id: u64) -> bool {
+        self.list.last().map(|n| n.id == id && !n.download).unwrap_or(false)
+    }
+}
+
+static NAVS: Mutex<Navs> = Mutex::new(Navs::new());
+
+pub fn start_nav(id: u64, uri: &str) {
+    if let Ok(mut n) = NAVS.lock() {
+        n.start(id, uri);
+    }
+}
+pub fn nav_target_is_app(id: u64) -> Option<bool> {
+    NAVS.lock().ok().and_then(|n| n.target_is_app(id))
 }
 /// A download started (the export is a form POST that becomes a file). Not a failed page.
 pub fn note_download() {
-    DOWNLOAD_NAV.store(nav_count(), Ordering::Relaxed);
+    if let Ok(mut n) = NAVS.lock() {
+        n.note_download();
+    }
 }
-/// Still right to replace the page? No newer navigation has started since the failure, and that
-/// navigation did not turn into a download. Checked again just before the page is replaced.
-pub fn still_current(failed_nav: u64) -> bool {
-    nav_count() == failed_nav && DOWNLOAD_NAV.load(Ordering::Relaxed) != failed_nav
-}
-pub fn target_is_app() -> bool {
-    TARGET_APP.load(Ordering::Relaxed)
+pub fn still_current(id: u64) -> bool {
+    NAVS.lock().map(|n| n.still_current(id)).unwrap_or(false)
 }
 
 // Our Retry page is showing because of a failed load: the recovery loop must not leave it by itself.
@@ -129,7 +174,7 @@ mod tests {
     use super::*;
     use std::sync::{Mutex, MutexGuard};
 
-    // Tests that touch the shared statics (NAV, TARGET_APP, DOWNLOAD_NAV, SHOWN) hold this, so
+    // Tests that touch the shared statics (NAVS, SHOWN) hold this, so
     // they cannot race when cargo runs tests in parallel.
     static STATE: Mutex<()> = Mutex::new(());
     fn state() -> MutexGuard<'static, ()> {
@@ -138,11 +183,12 @@ mod tests {
 
     #[test]
     fn only_connection_failures_count() {
-        for s in 6..=13 {
+        // unknown (0, only together with "no HTTP answer", see decide) and the connection kinds 6..=13
+        for s in std::iter::once(0).chain(6..=13) {
             assert!(connection_failure(s).is_some(), "status {s}");
         }
-        // unknown, certificates (1..=5), cancelled, redirect failed, unexpected, credentials, new
-        for s in [0, 1, 2, 3, 4, 5, 14, 15, 16, 17, 18, 19, 99, -1] {
+        // certificates (1..=5), cancelled, redirect failed, unexpected, credentials, new
+        for s in [1, 2, 3, 4, 5, 14, 15, 16, 17, 18, 19, 99, -1] {
             assert!(connection_failure(s).is_none(), "status {s}");
         }
     }
@@ -163,7 +209,7 @@ mod tests {
 
     #[test]
     fn names_are_fixed_words() {
-        for s in 6..=13 {
+        for s in std::iter::once(0).chain(6..=13) {
             let n = connection_failure(s).unwrap();
             assert!(n.chars().all(|c| c.is_ascii_lowercase() || c == '_'));
         }
@@ -173,8 +219,26 @@ mod tests {
     fn a_failed_main_load_with_no_http_answer_shows_retry() {
         assert_eq!(decide(false, true, 9, Some(0), false), Some("connection_aborted"));
         assert_eq!(decide(false, true, 10, Some(0), false), Some("connection_reset"));
-        for s in 6..=13 {
+        for s in std::iter::once(0).chain(6..=13) {
             assert!(decide(false, true, s, Some(0), false).is_some(), "status {s}");
+        }
+    }
+
+    #[test]
+    fn unknown_acts_only_with_no_http_answer() {
+        assert_eq!(decide(false, true, 0, Some(0), false), Some("unknown"));
+        assert_eq!(decide(false, true, 0, None, false), None);
+        for code in [200, 403, 419, 429, 503] {
+            assert_eq!(decide(false, true, 0, Some(code), false), None);
+        }
+        assert_eq!(decide(false, false, 0, Some(0), false), None);
+        assert_eq!(decide(false, true, 0, Some(0), true), None);
+    }
+
+    #[test]
+    fn unexpected_cancelled_redirect_credential_and_certificate_kinds_stay_out() {
+        for s in [1, 2, 3, 4, 5, 14, 15, 16, 17, 18] {
+            assert_eq!(decide(false, true, s, Some(0), false), None, "kind {s}");
         }
     }
 
@@ -228,19 +292,8 @@ mod tests {
     }
 
     #[test]
-    fn target_and_shown_flags() {
+    fn shown_flag() {
         let _g = state();
-        set_target("https://ops.everyspareparts.com/login");
-        assert!(target_is_app());
-        set_target("https://access.example.com/cdn-cgi/access/login");
-        assert!(!target_is_app());
-        set_target("http://ops.everyspareparts.com/");
-        assert!(!target_is_app());
-        set_target("http://tauri.localhost/offline.html");
-        assert!(!target_is_app());
-        set_target("not a url");
-        assert!(!target_is_app());
-
         clear();
         assert!(!is_shown());
         mark_shown();
@@ -250,21 +303,66 @@ mod tests {
     }
 
     #[test]
+    fn the_target_belongs_to_the_navigation_itself() {
+        let mut n = Navs::new();
+        assert_eq!(n.target_is_app(1), None); // unknown id: nothing is done
+        n.start(1, "https://ops.everyspareparts.com/quotes");
+        n.start(2, "https://access.example.com/cdn-cgi/access/login");
+        n.start(3, "http://ops.everyspareparts.com/");
+        n.start(4, "http://tauri.localhost/offline.html");
+        n.start(5, "not a url");
+        assert_eq!(n.target_is_app(1), Some(true));
+        for id in 2..=5 {
+            assert_eq!(n.target_is_app(id), Some(false), "id {id}");
+        }
+    }
+
+    #[test]
+    fn our_own_retry_page_does_not_hide_an_earlier_failed_load() {
+        let mut n = Navs::new();
+        n.start(10, "https://ops.everyspareparts.com/quotes");
+        // the older offline check opens the Retry page before the failure is handled
+        n.start(11, "http://tauri.localhost/offline.html");
+        assert_eq!(n.target_is_app(10), Some(true));
+        assert_eq!(decide(false, n.target_is_app(10).unwrap(), 9, Some(0), false), Some("connection_aborted"));
+        // but the Retry page is already showing, so the page is not replaced again
+        assert!(!n.still_current(10));
+    }
+
+    #[test]
     fn a_newer_navigation_or_a_download_cancels_the_retry_page() {
+        let mut n = Navs::new();
+        n.start(1, "https://ops.everyspareparts.com/quotes");
+        assert!(n.still_current(1));
+        n.start(2, "https://ops.everyspareparts.com/other"); // staff moved on
+        assert!(!n.still_current(1));
+        assert!(n.still_current(2));
+        n.note_download(); // an export: the newest navigation became a file
+        assert!(!n.still_current(2));
+        n.start(3, "https://ops.everyspareparts.com/quotes");
+        assert!(n.still_current(3));
+        // a redirect keeps the id and updates the target
+        n.start(3, "https://access.example.com/x");
+        assert_eq!(n.target_is_app(3), Some(false));
+    }
+
+    #[test]
+    fn only_the_newest_navigations_are_kept() {
+        let mut n = Navs::new();
+        for id in 1..=(KEEP as u64 + 5) {
+            n.start(id, "https://ops.everyspareparts.com/");
+        }
+        assert_eq!(n.target_is_app(1), None);
+        assert_eq!(n.target_is_app(KEEP as u64 + 5), Some(true));
+    }
+
+    #[test]
+    fn the_shared_wrappers_work() {
         let _g = state();
-        set_target("https://ops.everyspareparts.com/quotes");
-        let failed = nav_count();
-        assert!(still_current(failed));
-        // staff moved on (or a link was clicked) before the check finished
-        set_target("https://ops.everyspareparts.com/other");
-        assert!(!still_current(failed));
-        // an export: a download started during the failed navigation
-        let export = nav_count();
-        assert!(still_current(export));
+        start_nav(900_001, "https://ops.everyspareparts.com/quotes");
+        assert_eq!(nav_target_is_app(900_001), Some(true));
+        assert!(still_current(900_001));
         note_download();
-        assert!(!still_current(export));
-        // the next navigation is judged on its own
-        set_target("https://ops.everyspareparts.com/quotes");
-        assert!(still_current(nav_count()));
+        assert!(!still_current(900_001));
     }
 }

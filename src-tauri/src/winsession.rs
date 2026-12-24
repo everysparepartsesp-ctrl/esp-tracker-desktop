@@ -135,12 +135,14 @@ pub unsafe fn install(core: &ICoreWebView2, app: &AppHandle) -> windows::core::R
             )?;
         }
 
-        // 2b. Remember whether the latest top-level navigation was aimed at the app host (the load
-        //     failure rule needs it; the error page's own address is not relied on).
+        // 2b. Remember, per navigation id, whether that navigation was aimed at the app host (the
+        //     load failure rule needs it; the error page's own address is not relied on).
         core.add_NavigationStarting(
             &NavigationStartingEventHandler::create(Box::new(|_, args| {
                 if let Some(args) = args {
-                    loadfail::set_target(&pw(|p| args.Uri(p))?);
+                    let mut id = 0u64;
+                    args.NavigationId(&mut id)?;
+                    loadfail::start_nav(id, &pw(|p| args.Uri(p))?);
                 }
                 Ok(())
             })),
@@ -160,7 +162,9 @@ pub unsafe fn install(core: &ICoreWebView2, app: &AppHandle) -> windows::core::R
                     let mut ok = BOOL::default();
                     let mut status = COREWEBVIEW2_WEB_ERROR_STATUS(0);
                     let mut http: Option<i32> = None; // None = could not be read
+                    let mut nav_id = 0u64;
                     if let Some(a) = args {
+                        let _ = a.NavigationId(&mut nav_id);
                         let _ = a.IsSuccess(&mut ok);
                         let _ = a.WebErrorStatus(&mut status);
                         let mut code = 0i32;
@@ -200,10 +204,12 @@ pub unsafe fn install(core: &ICoreWebView2, app: &AppHandle) -> windows::core::R
                             session::now(),
                             session::LOGOUT_WINDOW_SECS,
                         );
-                        if let Some(name) = loadfail::decide(false, loadfail::target_is_app(), status.0, http, pending) {
+                        // The target is looked up by this load's own navigation id; an unknown id acts on nothing.
+                        let to_app = loadfail::nav_target_is_app(nav_id);
+                        if let Some(name) = loadfail::decide(false, to_app == Some(true), status.0, http, pending) {
                             eprintln!("load failed: {name}");
-                            crate::show_load_failed(&app, loadfail::nav_count());
-                        } else if loadfail::target_is_app() {
+                            crate::show_load_failed(&app, nav_id);
+                        } else if to_app == Some(true) {
                             // A failed main load on the app host that is not acted on: say which kind
                             // and whether an HTTP answer arrived (fixed words only).
                             eprintln!(

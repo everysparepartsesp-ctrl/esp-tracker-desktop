@@ -170,7 +170,9 @@ fn is_on_offline_page(win: &tauri::WebviewWindow) -> bool {
 }
 
 /// Show the Retry page. Never silent: the address is a fixed value, and a failure is logged.
-fn go_offline(win: &tauri::WebviewWindow) {
+fn go_offline(win: &tauri::WebviewWindow, who: &str) {
+    // Fixed word naming the caller: hook_start, hook_end, loop, email, load_failed, load_failed_offline.
+    eprintln!("retry page: {who}");
     if let Err(e) = win.navigate(offline_url(cfg!(windows))) {
         eprintln!("retry page failed: {e}");
     }
@@ -200,7 +202,7 @@ pub(crate) fn after_email_saved(app: &AppHandle) {
                     }
                 }
             } else {
-                go_offline(&w);
+                go_offline(&w, "email");
             }
         }
     });
@@ -223,7 +225,7 @@ pub(crate) fn show_load_failed(app: &AppHandle, failed_nav: u64) {
             if up {
                 loadfail::mark_shown();
             }
-            go_offline(&w);
+            go_offline(&w, if up { "load_failed" } else { "load_failed_offline" });
         }
     });
 }
@@ -375,15 +377,15 @@ fn main() {
                 // Finished for any page that is not one of our own local pages.
                 .on_page_load(|win, payload| {
                     let url = payload.url();
-                    let check = match payload.event() {
-                        PageLoadEvent::Started => is_remote_allowed(url),
-                        PageLoadEvent::Finished => needs_offline_check(url),
+                    let (check, who) = match payload.event() {
+                        PageLoadEvent::Started => (is_remote_allowed(url), "hook_start"),
+                        PageLoadEvent::Finished => (needs_offline_check(url), "hook_end"),
                     };
                     if check {
                         let w = win.clone();
                         std::thread::spawn(move || {
                             if !online() {
-                                go_offline(&w);
+                                go_offline(&w, who);
                             }
                         });
                     }
@@ -425,7 +427,7 @@ fn main() {
                                 }
                             }
                         } else if !on_retry {
-                            go_offline(&w);
+                            go_offline(&w, "loop");
                         }
                     } else if on_retry && online() && !loadfail::is_shown() {
                         // Not while the Retry page is showing because a load failed with the network up:
