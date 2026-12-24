@@ -23,8 +23,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 /// Fixed names of the WebView2 failure kinds that count as "the connection failed".
-/// Everything else (certificates, cancelled, redirect failed, unexpected, unknown, credentials
-/// required, anything new) is not acted on.
+/// "unknown" is listed too, but `decide` acts on it only when no HTTP answer arrived. Everything
+/// else (certificates, cancelled, redirect failed, unexpected, credentials required, anything new)
+/// is not acted on.
 pub fn connection_failure(status: i32) -> Option<&'static str> {
     match status {
         // 0 (unknown) counts only because `decide` also requires that no HTTP answer arrived.
