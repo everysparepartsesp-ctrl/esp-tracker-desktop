@@ -196,6 +196,9 @@ pub unsafe fn install(core: &ICoreWebView2, app: &AppHandle) -> windows::core::R
                         if let Some(name) = loadfail::decide(false, loadfail::target_is_app(), status.0, pending) {
                             eprintln!("load failed: {name}");
                             crate::show_load_failed(&app);
+                        } else if loadfail::target_is_app() {
+                            // A failed main load on the app host that is not acted on: say which kind.
+                            eprintln!("load failed, not handled: {}", loadfail::status_name(status.0));
                         }
                         return Ok(());
                     }

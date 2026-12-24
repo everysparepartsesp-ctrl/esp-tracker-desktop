@@ -33,6 +33,28 @@ pub fn connection_failure(status: i32) -> Option<&'static str> {
     }
 }
 
+/// Fixed name of any WebView2 failure kind, for the trace line of a failure that is NOT acted on.
+/// New or unlisted kinds are "other". Never contains an address or a value.
+pub fn status_name(status: i32) -> &'static str {
+    if let Some(n) = connection_failure(status) {
+        return n;
+    }
+    match status {
+        0 => "unknown",
+        1 => "certificate_name_incorrect",
+        2 => "certificate_expired",
+        3 => "client_certificate_errors",
+        4 => "certificate_revoked",
+        5 => "certificate_invalid",
+        14 => "cancelled",
+        15 => "redirect_failed",
+        16 => "unexpected",
+        17 => "credentials_required",
+        18 => "proxy_credentials_required",
+        _ => "other",
+    }
+}
+
 /// `Some(fixed name)` when our Retry page should replace the failed page.
 pub fn decide(load_ok: bool, target_is_app_host: bool, status: i32, logout_pending: bool) -> Option<&'static str> {
     if load_ok || !target_is_app_host || logout_pending {
@@ -77,6 +99,20 @@ mod tests {
         for s in [0, 1, 2, 3, 4, 5, 14, 15, 16, 17, 18, 19, 99, -1] {
             assert!(connection_failure(s).is_none(), "status {s}");
         }
+    }
+
+    #[test]
+    fn every_kind_has_a_fixed_name_and_new_ones_are_other() {
+        for s in 0..=18 {
+            let n = status_name(s);
+            assert!(n != "other", "status {s}");
+            assert!(n.chars().all(|c| c.is_ascii_lowercase() || c == '_'));
+        }
+        assert_eq!(status_name(19), "other");
+        assert_eq!(status_name(-1), "other");
+        assert_eq!(status_name(0), "unknown");
+        assert_eq!(status_name(16), "unexpected");
+        assert_eq!(status_name(9), "connection_aborted");
     }
 
     #[test]

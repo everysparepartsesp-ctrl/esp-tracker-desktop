@@ -64,13 +64,13 @@ Needs a Windows PC, a real PIN login and a way to look at files. Use a normal us
 Needs a Windows PC. Our Retry screen must replace the web view's own error page when the connection to the app host is closed or reset while the internet is on. HTTP error pages and certificate errors are not changed.
 
 1. Start the app with stderr sent to a file (step 6c of 2d). Sign in as usual.
-2. While online, make the connection to the app host fail once (an admin-agreed filter or proxy that closes it; blocking the program in the firewall is the offline case, not this one). Then click a link or sign in again.
-3. Expected: our Retry screen (logo, Retry button) appears, never the "can't reach this page / ERR_" page. It stays until a person clicks Retry (it does not go back by itself). The stderr trace holds one fixed line, `load failed: <name>`, with a fixed name such as `connection_aborted`. No address, cookie or typed value anywhere.
+2. Make the app host's connection close at once while the internet is on, with no code and no proxy: as admin, add the line `127.0.0.1 ops.everyspareparts.com` to the hosts file, run `ipconfig /flushdns`, and in an admin PowerShell run `$l=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,443); $l.Start(); while($true){ $l.AcceptTcpClient().Close() }`. The app's check then finds port 443 answering (online) and every page load is closed, which is what ERR_CONNECTION_CLOSED is. Then click Retry or start the app. When done: stop the listener, remove the hosts line, flush DNS.
+3. Expected: our Retry screen (logo, Retry button) appears, never the "can't reach this page / ERR_" page. It stays until a person clicks Retry (it does not go back by itself). The stderr trace holds one fixed line, `load failed: <name>` (acted on) or `load failed, not handled: <name>` (the web view's own page stays; send this line, it settles which kind ERR_CONNECTION_CLOSED is). Names are fixed words such as `connection_aborted`, `unknown`, `unexpected`. No address, cookie or typed value anywhere.
 4. Remove the cause, click Retry: the site opens at the sign-in start address (a plain page load; no form is sent again).
 5. A 403, 419, 429 or 5xx page from the server stays as the server sent it. A certificate error stays blocked and has no "continue anyway".
 6. Log out, then Sign in again, still works as in 2d.6. After a failed load the saved-session file is unchanged (same size and time).
 7. Real offline (cable out) still shows Retry and returns by itself when the network is back, as in section 5.
-8. If the error page still appears for a closed connection, send the exact error text from the page and the trace (no `load failed` line means that failure kind is not on the list).
+8. If the error page still appears for a closed connection, send the exact error text from the page and the trace (a `load failed, not handled` line names the kind; Security decides whether to add it).
 
 ## 3. Create a quote (made-up data)
 1. New quote: client "Sample Trading LLC", project code P1, assign to the test user, customer ref "TEST-REF-1".
