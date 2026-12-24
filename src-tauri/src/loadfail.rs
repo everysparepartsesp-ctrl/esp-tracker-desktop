@@ -127,6 +127,14 @@ pub fn is_shown() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Mutex, MutexGuard};
+
+    // Tests that touch the shared statics (NAV, TARGET_APP, DOWNLOAD_NAV, SHOWN) hold this, so
+    // they cannot race when cargo runs tests in parallel.
+    static STATE: Mutex<()> = Mutex::new(());
+    fn state() -> MutexGuard<'static, ()> {
+        STATE.lock().unwrap_or_else(|e| e.into_inner())
+    }
 
     #[test]
     fn only_connection_failures_count() {
@@ -221,6 +229,7 @@ mod tests {
 
     #[test]
     fn target_and_shown_flags() {
+        let _g = state();
         set_target("https://ops.everyspareparts.com/login");
         assert!(target_is_app());
         set_target("https://access.example.com/cdn-cgi/access/login");
@@ -242,6 +251,7 @@ mod tests {
 
     #[test]
     fn a_newer_navigation_or_a_download_cancels_the_retry_page() {
+        let _g = state();
         set_target("https://ops.everyspareparts.com/quotes");
         let failed = nav_count();
         assert!(still_current(failed));
