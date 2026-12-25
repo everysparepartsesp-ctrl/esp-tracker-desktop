@@ -17,17 +17,15 @@ App par abhi company ka code-signing certificate nahi hai, isliye Windows pehli 
 1. **ESP Tracker** icon kholo. Logo ke saath "Connecting securely..." 2-3 second dikhega.
 2. Login screen par apna office email daalo, **Send me a code** dabao.
 3. Email mein 6-digit PIN aayega; PIN yahin daalo. App khul jayegi.
-4. **App ka password aur code har baar poochha jayega.** Email PIN 24 ghante tak dobara nahi aati (section 6b dekho); shared Windows login par PIN har baar aati hai, bas app band karke dobara kholo.
+4. **App ka password aur code har baar poochha jayega.** Email PIN 24 ghante tak dobara nahi aati (section 6b dekho); jis shared PC par office admin ne keep-session band kiya hai, wahan app band karke dobara kholne par PIN har baar aati hai.
 Is app mein address bar nahi hai; ye sirf ESP Tracker kholta hai. Koi dusra link click karoge to wo aapke normal browser mein khulega.
 
 5. **Pehli baar (aur update ke baad pehle launch par)** app aapka **office email** maangegi. Ek hi valid email likho aur Save dabao. Dobara nahi poochegi. Email badalna ho to app mein **Ctrl+Shift+E** dabao.
 
 **Shared PC par:** kaam khatam hone par app ke andar **Log out** zaroor karo **aur app band karo (X)**, taaki agla banda aapke account se na khule. Login sirf **email PIN** se hota hai (Google se sign-in is app mein kaam nahi karta).
 
-## 4. Print (quote PDF)
-- Quote kholo aur **Ctrl+P** dabao, ya app ka Print button use karo.
-- Print window aayegi: printer chuno, **Print**.
-- Agar PDF download hoti hai, wo apne aap PDF viewer mein khul jayegi; wahan se Print karo.
+## 4. Print
+Site se print karne par blank page aati hai (data ki suraksha ke liye, jaan-boojh kar). Abhi quote ka PDF ya printout nahi hai; Ctrl+P se kuch print nahi hoga.
 
 ## 5. Internet nahi ho to
 "Connection Problem" screen aayegi ("Please be patient. Reconnect shortly"). Connection wapas aate hi app khud reload hogi, ya **Retry** dabao.

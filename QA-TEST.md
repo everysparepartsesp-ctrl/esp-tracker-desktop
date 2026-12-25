@@ -14,7 +14,7 @@ Run **section 2 first**, and do the **email PIN login first**. Google sign-in is
 ## 2. Cloudflare Access login (highest risk)
 1. After splash, the Access email screen appears **inside the app window** (no browser opens). PASS/FAIL.
 2. Enter test email, request the PIN, enter it. Expected: lands on Quotes inside the same window, still no browser window.
-3. Close the app (X). Start again. Expected: the **login screen appears again** (the app keeps no login on the PC). If it goes straight into the app, FAIL.
+3. Close the app (X). Start again. Expected: no PIN screen within 24 hours of the PIN (the kept Access cookie, see 2d); the app's own password and code **are** asked. If the app opens without password and code, FAIL. With the off switch (2d.7) the PIN is asked again.
 4. **Nothing stays on the PC.** Look at file names, sizes and times only; never open a file. `<app id>` = `com.everyspareparts.esptracker`.
    1. Close the app. Delete `%LOCALAPPDATA%\<app id>\` completely, or check that it is absent.
    2. Launch, log in fully (Access PIN, then the app's own sign-in if shown), open 3 screens, then close the app with X.
@@ -84,13 +84,11 @@ Report both lines of the trace and the screen. If the trace says `load failed: <
 1. New quote: client "Sample Trading LLC", project code P1, assign to the test user, customer ref "TEST-REF-1".
 2. Expected: quote number is issued, shows in the list, status Draft. Sign-out/in keeps it.
 
-## 4. PDF / print
-1. Open the quote's PDF/print view. Record: **inline** (shows in app), **download** (a file is saved to Downloads), or **nothing happens**.
-2. Press **Ctrl+P**. Expected: Windows/WebView2 print dialog. Choose "Microsoft Print to PDF", save, open the file: it is the quote, not the app menu.
-3. Click the in-app Print button (if present). Same expectation.
-4. If it was a download: expected the PDF opens in the default PDF viewer automatically, and prints from there.
-5. If the PDF opened in the same window, press Alt+Left. Expected: back to the quote.
-6. If a PDF or export is built in the page as a `blob:` link and the viewer shows a Save button: click it and record whether anything is saved. Known risk: it may do nothing. Report only; no code change for this now.
+## 4. Print
+The site prints a blank page by design and has no quote PDF in this release. Do not expect a quote printout.
+1. Press **Ctrl+P** on a quote. Expected: the Windows/WebView2 print dialog may open, and the preview is a blank page. Record what you see. Nothing from the quote may appear in a printout.
+2. If the site ever offers a PDF download: expected the PDF opens in the default PDF viewer. If it opened in the same window, press Alt+Left: back to the page. (Not expected in this release; record NOT RUN.)
+3. If a PDF or export is built in the page as a `blob:` link and the viewer shows a Save button: click it and record whether anything is saved. Known risk: it may do nothing. Report only; no code change for this now.
 
 ## 5. Offline / Retry
 0. **(a) Start with Wi-Fi off, then turn it on.** Close the app, turn Wi-Fi off, start it. Expected: splash for about 3 s, then our Retry screen (never stuck on "Connecting securely..."). Click Retry while still offline: it comes back to the Retry screen. Turn Wi-Fi on without touching the app. Expected: the site (login screen or app) opens by itself within about 10 s. Repeat once, clicking Retry after Wi-Fi is on: the site opens.
@@ -115,7 +113,7 @@ Report both lines of the trace and the screen. If the trace says `load failed: <
 1. On the splash, the Retry page and the email page: right-click anywhere. Expected: no menu.
 2. On the site, right-click in a text field. Expected: a menu with only Cut, Copy, Paste and Select all (Cut/Copy greyed when nothing is selected). No Back/Reload/Save as/Inspect/Print/Translate or emoji entries.
 3. On the site, right-click on plain text, a link, an image, a table and the page background. Expected: no menu at all.
-4. Ctrl+C, Ctrl+V, Ctrl+A and Ctrl+P (quote PDF print) still work with the keyboard. F12 and Ctrl+Shift+I still do nothing. A `target=_blank` link still opens in the browser or the same window as in section 6.
+4. Ctrl+C, Ctrl+V, Ctrl+A and Ctrl+P (blank page by design) still work with the keyboard. F12 and Ctrl+Shift+I still do nothing. A `target=_blank` link still opens in the browser or the same window as in section 6.
 5. Record the exact entries shown in step 2. The filter is an exact-name allowlist (`cut`, `copy`, `paste`, `selectAll`); if an expected entry is missing, report the name WebView2 uses, do not loosen the filter.
 
 ## 6. External link
@@ -140,4 +138,4 @@ A real downgrade and a tampered-update run need the test-key variant: see `TEST-
 A test build with its own test key, test pubkey and different identifier is a later item (separate PR, CR + Security first). The production key is never used on a test tag.
 
 ## 8. Report
-Table of step -> PASS/FAIL/NOT RUN, the build file name, Windows version, and answers to: login screen shown at every launch (2.3) and profile folder empty (2.4)? Quote PDF inline or download (4.1)? What mid-session offline showed (5.4)?
+Table of step -> PASS/FAIL/NOT RUN, the build file name, Windows version, and answers to: password and code asked at every launch (2.3) and profile folder empty (2.4)? What mid-session offline showed (5.4)?
