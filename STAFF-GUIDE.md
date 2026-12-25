@@ -17,17 +17,15 @@ App par abhi company ka code-signing certificate nahi hai, isliye Windows pehli 
 1. **ESP Tracker** icon kholo. Logo ke saath "Connecting securely..." 2-3 second dikhega.
 2. Login screen par apna office email daalo, **Send me a code** dabao.
 3. Email mein 6-digit PIN aayega; PIN yahin daalo. App khul jayegi.
-4. **App kholne par har baar sign in karna hai.** Is PC par login, cookies ya cache nahi rehta, isliye har launch par email + PIN dobara daalo.
+4. **App ka password aur code har baar poochha jayega.** Email PIN 24 ghante tak dobara nahi aati (section 6b dekho); jis shared PC par office admin ne keep-session band kiya hai, wahan app band karke dobara kholne par PIN har baar aati hai.
 Is app mein address bar nahi hai; ye sirf ESP Tracker kholta hai. Koi dusra link click karoge to wo aapke normal browser mein khulega.
 
 5. **Pehli baar (aur update ke baad pehle launch par)** app aapka **office email** maangegi. Ek hi valid email likho aur Save dabao. Dobara nahi poochegi. Email badalna ho to app mein **Ctrl+Shift+E** dabao.
 
-**Shared PC par:** kaam khatam hone par app ke andar **Sign out** zaroor karo, taaki agla banda aapke account se na khule. Login sirf **email PIN** se hota hai (Google se sign-in is app mein kaam nahi karta).
+**Shared PC par:** kaam khatam hone par app ke andar **Log out** zaroor karo **aur app band karo (X)**, taaki agla banda aapke account se na khule. Login sirf **email PIN** se hota hai (Google se sign-in is app mein kaam nahi karta).
 
-## 4. Print (quote PDF)
-- Quote kholo aur **Ctrl+P** dabao, ya app ka Print button use karo.
-- Print window aayegi: printer chuno, **Print**.
-- Agar PDF download hoti hai, wo apne aap PDF viewer mein khul jayegi; wahan se Print karo.
+## 4. Print
+Site se print karne par blank page aati hai (data ki suraksha ke liye, jaan-boojh kar). Abhi quote ka PDF ya printout nahi hai; Ctrl+P se kuch print nahi hoga.
 
 ## 5. Internet nahi ho to
 "Connection Problem" screen aayegi ("Please be patient. Reconnect shortly"). Connection wapas aate hi app khud reload hogi, ya **Retry** dabao.
@@ -37,7 +35,7 @@ Naya version aane par app start hote hi khud update ho kar dobara khul jati hai.
 
 ## 6b. PIN har baar nahi aayegi (0.2.4)
 Ek baar PIN daalne ke baad 24 ghante tak app dobara kholne par (aur Log out ke baad "Sign in again" dabane par bhi) Cloudflare PIN nahi poochega. App ka password aur code har baar poochha jayega. 24 ghante baad PIN phir aayegi.
-**Shared Windows login par** (ek hi Windows user se kai log kaam karte hain): office admin keep-session band kar de, tab har baar PIN poochhi jayegi.
+**Shared Windows login par** (ek hi Windows user se kai log kaam karte hain): office admin keep-session band kar de. Kaam khatam hone par **Log out karo aur app band karo (X)**. App dobara kholne par PIN poochhi jayegi. Sirf Log out karne se PIN dobara nahi aati.
 **PC kho jaye ya chori ho jaye:** turant Naeem sir ko batao. Woh Access dashboard mein us user ke sessions revoke karte hain aur app ka password aur 2FA reset karte hain.
 
 ## 7. Agar app mein login nahi chal raha

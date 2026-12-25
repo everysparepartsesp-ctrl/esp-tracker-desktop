@@ -15,11 +15,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::AppHandle;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    take_pwstr, GetCookiesCompletedHandler, NavigationCompletedEventHandler,
+    take_pwstr, GetCookiesCompletedHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler,
     WebResourceRequestedEventHandler,
 };
 use windows::core::{Interface, BOOL, HSTRING, PWSTR};
 
+use crate::loadfail;
 use crate::session::{self, Kept};
 
 /// When Log out started (seconds since the epoch), 0 = not pending. Valid for 30 seconds.
@@ -134,6 +135,20 @@ pub unsafe fn install(core: &ICoreWebView2, app: &AppHandle) -> windows::core::R
             )?;
         }
 
+        // 2b. Remember, per navigation id, whether that navigation was aimed at the app host (the
+        //     load failure rule needs it; the error page's own address is not relied on).
+        core.add_NavigationStarting(
+            &NavigationStartingEventHandler::create(Box::new(|_, args| {
+                if let Some(args) = args {
+                    let mut id = 0u64;
+                    args.NavigationId(&mut id)?;
+                    loadfail::start_nav(id, &pw(|p| args.Uri(p))?);
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+
         // 3. After a top-level load on the app host: finish a pending Log out, or look at the cookies.
         {
             let app = app.clone();
@@ -145,8 +160,19 @@ pub unsafe fn install(core: &ICoreWebView2, app: &AppHandle) -> windows::core::R
                     let src = pw(|p| sender.Source(p))?;
                     // Only a successful load counts as having reached a page; a failed one is "other".
                     let mut ok = BOOL::default();
+                    let mut status = COREWEBVIEW2_WEB_ERROR_STATUS(0);
+                    let mut http: Option<i32> = None; // None = could not be read
+                    let mut nav_id = 0u64;
                     if let Some(a) = args {
+                        let _ = a.NavigationId(&mut nav_id);
                         let _ = a.IsSuccess(&mut ok);
+                        let _ = a.WebErrorStatus(&mut status);
+                        let mut code = 0i32;
+                        if let Ok(a2) = a.cast::<ICoreWebView2NavigationCompletedEventArgs2>() {
+                            if a2.HttpStatusCode(&mut code).is_ok() {
+                                http = Some(code);
+                            }
+                        }
                     }
                     let ok = ok.as_bool();
                     let seen = if ok { session::classify(&src) } else { session::Seen::Other };
@@ -169,7 +195,32 @@ pub unsafe fn install(core: &ICoreWebView2, app: &AppHandle) -> windows::core::R
                         session::Outcome::Accepted => eprintln!("session accepted"),
                         session::Outcome::Nothing => {}
                     }
-                    if !ok || !session::is_on_app_host(&src) {
+                    if !ok {
+                        // A failed load never touches the session (no save, no delete). When the
+                        // connection itself failed on the app host, show our Retry page; nothing is
+                        // resent. A pending Log out is left alone.
+                        let pending = session::within(
+                            LOGOUT_AT.load(Ordering::Relaxed),
+                            session::now(),
+                            session::LOGOUT_WINDOW_SECS,
+                        );
+                        // The target is looked up by this load's own navigation id; an unknown id acts on nothing.
+                        let to_app = loadfail::nav_target_is_app(nav_id);
+                        if let Some(name) = loadfail::decide(false, to_app == Some(true), status.0, http, pending) {
+                            eprintln!("load failed: {name}");
+                            crate::show_load_failed(&app, nav_id);
+                        } else if to_app == Some(true) {
+                            // A failed main load on the app host that is not acted on: say which kind
+                            // and whether an HTTP answer arrived (fixed words only).
+                            eprintln!(
+                                "load failed, not handled: {} ({})",
+                                loadfail::status_name(status.0),
+                                loadfail::answer_word(http)
+                            );
+                        }
+                        return Ok(());
+                    }
+                    if !session::is_on_app_host(&src) {
                         return Ok(());
                     }
                     let at = LOGOUT_AT.swap(0, Ordering::Relaxed);
